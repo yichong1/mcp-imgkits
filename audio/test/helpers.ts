@@ -30,8 +30,9 @@ export function mockFetch(handler: FetchHandler): { calls: FetchCall[]; fetchMoc
 
 export const testEnv: Env = {
   UPSTREAM_API_TOKEN: "test-upstream-token",
+  GATEWAY_SHARED_SECRET: "test-gateway-shared-secret",
   UPSTREAM_ATTACH_AUTH: "1",
-  ALLOW_DIRECT_MCP: "1",
+  ALLOW_DIRECT_MCP: "0",
   API_BASE_URL: "https://api.test",
   TANGOFLUX_CREATE_PATH: "/api/tangoflux/create",
   TANGOFLUX_RESULT_PATH: "/api/tangoflux/result",

@@ -2,6 +2,7 @@ import { chargeCredits, type ChargeSuccess } from "../charge";
 import { costFor, type BillableTool } from "../config";
 import type { ToolContext } from "../env";
 import { ToolError, withChargeContext } from "../errors";
+import { assertPublicUrl } from "../urls";
 
 export interface BilledCall {
   charge: ChargeSuccess;
@@ -84,25 +85,9 @@ export function auditRecord(event: Record<string, unknown>): void {
   }
 }
 
-/** Validate a public http(s) URL used as upstream audio input. */
+/** Validate a public http(s) URL used as upstream audio input with full edge SSRF checks. */
 export function validateHttpUrl(value: string, field: string, maxChars: number): string {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    throw new ToolError(`${field} is required.`, "invalid_arguments");
-  }
-  if (trimmed.length > maxChars) {
-    throw new ToolError(`${field} must be <= ${maxChars} characters.`, "invalid_arguments");
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new ToolError(`${field} must be a valid URL.`, "invalid_arguments");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new ToolError(`${field} must be an http(s) URL.`, "invalid_arguments");
-  }
-  return trimmed;
+  return assertPublicUrl(value, field, maxChars);
 }
 
 export function validateJobId(jobId: string): string {

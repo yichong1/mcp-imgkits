@@ -137,11 +137,13 @@ export function jobPollIntervalMs(env: Env): number {
 }
 
 /**
- * Direct workers.dev calls are a grey-release self-test escape hatch only.
- * Anything other than an explicit `ALLOW_DIRECT_MCP=1` fails closed.
+ * Unauthenticated direct workers.dev MCP execution is permanently disabled.
+ * All non-public MCP calls must pass fail-closed gateway secret verification
+ * (`GATEWAY_SHARED_SECRET` + `X-Access-Channel: mcp-gateway`), regardless of
+ * `ALLOW_DIRECT_MCP`.
  */
-export function directMcpAllowed(env: Env): boolean {
-  return env.ALLOW_DIRECT_MCP?.trim() === "1";
+export function directMcpAllowed(_env: Env): boolean {
+  return false;
 }
 
 /**

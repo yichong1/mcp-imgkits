@@ -21,9 +21,8 @@
     }
   },
   "vars": {
-    // Grey-release self-test: allows workers.dev calls without X-Access-Channel.
-    // Set to "0" once mcp-credit-gateway is wired to this Worker.
-    "ALLOW_DIRECT_MCP": "1",
+    // Direct workers.dev execution is disabled; all tool calls must enter via mcp-credit-gateway.
+    "ALLOW_DIRECT_MCP": "0",
     "TRANSLATE_TEXT_BASE_URL": "https://a2.imgkits.com",
     "DOC_TRANSLATE_BASE_URL": "https://api.imgkits.com",
     "IMAGE_TRANSLATE_BASE_URL": "https://ai.imgkits.com",
@@ -36,9 +35,8 @@
     "COST_DETECT_LANGUAGE": "0"
   },
   // Names only. Values are set with `wrangler secret put` (or .dev.vars locally).
-  // GATEWAY_SHARED_SECRET is optional: set it here only when you also set the
-  // matching header on the gateway side.
+  // GATEWAY_SHARED_SECRET is required: fail-closed unless set on both gateway and this Worker.
   "secrets": {
-    "required": ["UPSTREAM_API_TOKEN"]
+    "required": ["UPSTREAM_API_TOKEN", "GATEWAY_SHARED_SECRET"]
   }
 }

@@ -190,11 +190,12 @@ async function resumeDocument(ctx: ToolContext, input: TranslateDocumentInput): 
     const to = typeof record.to === "string" ? record.to : undefined;
     if (doc && from && to) {
       try {
+        const safeDoc = assertPublicUrl(doc, "doc_url");
         await docCreate(ctx.env, {
-          doc,
+          doc: safeDoc,
           from,
           to,
-          fileName: safeFileName(typeof record.fileName === "string" ? record.fileName : undefined, fileNameFromUrl(doc)),
+          fileName: safeFileName(typeof record.fileName === "string" ? record.fileName : undefined, fileNameFromUrl(safeDoc)),
           userId: await pseudoUpstreamUserId(ctx.authToken, jobId),
         });
       } catch (error) {
@@ -225,9 +226,9 @@ export async function translateDocument(
     );
   }
 
-  assertPublicUrl(input.doc_url, "doc_url");
+  const docUrl = assertPublicUrl(input.doc_url, "doc_url");
   const { from, to } = normalizeLanguages(input.from ?? "auto", input.to);
-  const fileName = safeFileName(input.file_name, fileNameFromUrl(input.doc_url));
+  const fileName = safeFileName(input.file_name, fileNameFromUrl(docUrl));
   const waitMs = waitMsFrom(input.wait_seconds, DEFAULT_WAIT_SECONDS);
   const deadline = Date.now() + waitMs;
 
@@ -237,7 +238,7 @@ export async function translateDocument(
 
   try {
     const userId = await pseudoUpstreamUserId(ctx.authToken, idempotencyKey);
-    const costPayload = await docCost(ctx.env, { doc: input.doc_url, from, to, fileName, userId });
+    const costPayload = await docCost(ctx.env, { doc: docUrl, from, to, fileName, userId });
     const costDetail = deepGet(costPayload, "detail") ?? costPayload;
     const taskId = extractTaskId(costPayload);
     if (costDetail === undefined && !taskId) {
@@ -250,7 +251,7 @@ export async function translateDocument(
     const previewBudget = waitMs > 0 ? Math.min(15_000, Math.floor(Math.max(0, deadline - Date.now()) / 2)) : 0;
     await waitForDocPrice(ctx, taskId, costDetail, previewBudget);
 
-    const createPayload = await docCreate(ctx.env, { doc: input.doc_url, from, to, fileName, userId });
+    const createPayload = await docCreate(ctx.env, { doc: docUrl, from, to, fileName, userId });
     const jobId = extractJobId(createPayload);
     if (!jobId) {
       throw new ToolError(

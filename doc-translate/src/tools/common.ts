@@ -2,6 +2,7 @@ import { chargeCredits, type ChargeSuccess } from "../charge";
 import { costFor, type BillableTool } from "../config";
 import type { ToolContext } from "../env";
 import { ToolError, withChargeContext } from "../errors";
+import { assertPublicUrl } from "../urls";
 
 export interface BilledCall {
   charge: ChargeSuccess;
@@ -76,29 +77,15 @@ export function auditRecord(event: Record<string, unknown>): void {
 }
 
 /**
- * Validate a public http(s) PDF URL. Rejects non-http(s) and non-.pdf path
- * (querystring ignored for suffix check).
+ * Validate a public http(s) PDF URL with full edge SSRF checks and .pdf suffix
+ * enforcement (querystring ignored for suffix check).
  */
 export function validatePdfUrl(value: string, field: string, maxChars: number): string {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    throw new ToolError(`${field} is required.`, "invalid_arguments");
-  }
-  if (trimmed.length > maxChars) {
-    throw new ToolError(`${field} must be <= ${maxChars} characters.`, "invalid_arguments");
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new ToolError(`${field} must be a valid URL.`, "invalid_arguments");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new ToolError(`${field} must be an http(s) URL.`, "invalid_arguments");
-  }
+  const normalized = assertPublicUrl(value, field, maxChars);
+  const parsed = new URL(normalized);
   const pathLower = parsed.pathname.toLowerCase();
   if (!pathLower.endsWith(".pdf")) {
     throw new ToolError(`${field} must point to a .pdf file (path ending in .pdf).`, "invalid_arguments");
   }
-  return trimmed;
+  return normalized;
 }

@@ -119,7 +119,8 @@ export async function cloneVoiceTts(
     throw new ToolError("Provide exactly one of `text` (start) or `job_id` (poll).", "invalid_arguments");
   }
 
-  // Authorization gate BEFORE charge/bearer work for start calls.
+  // Authorization and URL SSRF gates BEFORE charge/bearer work for start calls.
+  let startCloneAudio: string | undefined;
   if (!rawJobId) {
     if (input.authorization_confirmed !== true) {
       throw new ToolError(
@@ -133,6 +134,7 @@ export async function cloneVoiceTts(
         "invalid_arguments",
       );
     }
+    startCloneAudio = validateHttpUrl(input.clone_audio_url, "clone_audio_url", MAX_AUDIO_URL_CHARS);
   }
 
   requireUpstreamBearer(ctx);
@@ -145,7 +147,7 @@ export async function cloneVoiceTts(
     let created = false;
 
     if (!taskId) {
-      const cloneAudio = validateHttpUrl(input.clone_audio_url!, "clone_audio_url", MAX_AUDIO_URL_CHARS);
+      const cloneAudio = startCloneAudio!;
       const body: Record<string, unknown> = {
         text: rawText,
         refer_audio: cloneAudio,

@@ -168,6 +168,8 @@ export async function generateSubtitles(
     throw new ToolError("Provide exactly one of `audio_url` (start) or `job_id` (poll).", "invalid_arguments");
   }
 
+  const startAudioUrl = !rawJobId ? validateHttpUrl(rawAudioUrl!, "audio_url", MAX_AUDIO_URL_CHARS) : undefined;
+
   requireUpstreamBearer(ctx);
   const idempotencyKey = resolveIdempotencyKey(input.idempotency_key);
   const billed = await billTool(ctx, "generate_subtitles", idempotencyKey);
@@ -180,7 +182,7 @@ export async function generateSubtitles(
     let created = false;
 
     if (!taskId) {
-      const audioUrl = validateHttpUrl(rawAudioUrl!, "audio_url", MAX_AUDIO_URL_CHARS);
+      const audioUrl = startAudioUrl!;
       const body: Record<string, unknown> = {
         audio: audioUrl,
         from_app: FROM_APP,

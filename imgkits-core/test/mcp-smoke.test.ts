@@ -24,6 +24,7 @@ async function rpc(method: string, params: unknown, id: number, authenticated = 
           ? {
               authorization: "Bearer sk_live_test_0123456789abcdef",
               "x-access-channel": "mcp-gateway",
+              "x-gateway-shared-secret": testEnv.GATEWAY_SHARED_SECRET!,
               "x-mcp-charge-id": "ch_smoke_gateway",
             }
           : {}),

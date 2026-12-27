@@ -154,7 +154,7 @@ export async function translateImage(
   if (input.image_urls.length > MAX_IMAGE_URLS) {
     throw new ToolError(`At most ${MAX_IMAGE_URLS} image URLs are allowed per call.`, "invalid_arguments");
   }
-  input.image_urls.forEach((url, index) => assertPublicUrl(url, `image_urls[${index}]`));
+  const imageUrls = input.image_urls.map((url, index) => assertPublicUrl(url, `image_urls[${index}]`));
   const { from, to } = normalizeLanguages(input.from ?? "auto", input.to);
   requireUpstreamConfigured(ctx);
   const idempotencyKey = resolveIdempotencyKey(input.idempotency_key);
@@ -163,7 +163,7 @@ export async function translateImage(
   try {
     const userId = await pseudoUpstreamUserId(ctx.authToken, idempotencyKey);
     const createPayload = await imageCreate(ctx.env, {
-      imgs: input.image_urls,
+      imgs: imageUrls,
       from,
       to,
       paste: input.paste ?? 1,

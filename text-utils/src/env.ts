@@ -2,14 +2,14 @@
  * Bindings and vars this Worker expects.
  *
  * Pure-algorithm text utils: no UPSTREAM secrets.
- * GATEWAY_SHARED_SECRET is optional.
+ * GATEWAY_SHARED_SECRET is required (fail-closed gateway auth).
  */
 export interface Env {
   GATEWAY_SHARED_SECRET?: string;
 
   /**
-   * `"1"` allows direct workers.dev calls that lack the gateway channel header.
-   * Grey-release self-test only; set to `"0"` once gateway wiring is live.
+   * Deprecated: kept for env compatibility only. Direct unauthenticated MCP
+   * execution is permanently disabled and cannot be re-enabled via this var.
    */
   ALLOW_DIRECT_MCP?: string;
 

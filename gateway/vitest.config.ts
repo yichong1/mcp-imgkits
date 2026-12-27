@@ -8,6 +8,7 @@ const testAdminToken = "test-admin-token";
 process.env.TICKET_ENCRYPTION_KEY ??= testTicketKey;
 process.env.ADMIN_TOKEN ??= testAdminToken;
 process.env.MINERU_S2S_BEARER ??= "test-s2s-bearer";
+process.env.GATEWAY_SHARED_SECRET ??= "test-gateway-shared-secret";
 
 export default defineConfig({
   plugins: [
@@ -30,6 +31,7 @@ export default defineConfig({
             USA_BASE_URL: "https://usa.test",
             USA_TIMEOUT_MS: "250",
             MINERU_S2S_BEARER: "test-s2s-bearer",
+            GATEWAY_SHARED_SECRET: "test-gateway-shared-secret",
             MINERU_BASE_URL: "https://mineru.test/api/mineru",
             MINERU_CHANNEL: "ai",
             MCP_CHARGE_COST: "1",

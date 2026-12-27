@@ -30,7 +30,8 @@ export function mockFetch(handler: FetchHandler): { calls: FetchCall[]; fetchMoc
 
 export const testEnv: Env = {
   UPSTREAM_API_TOKEN: "test-upstream-token",
-  ALLOW_DIRECT_MCP: "1",
+  GATEWAY_SHARED_SECRET: "test-gateway-shared-secret",
+  ALLOW_DIRECT_MCP: "0",
   TRANSLATE_TEXT_BASE_URL: "https://text.test",
   DOC_TRANSLATE_BASE_URL: "https://doc.test",
   IMAGE_TRANSLATE_BASE_URL: "https://image.test",

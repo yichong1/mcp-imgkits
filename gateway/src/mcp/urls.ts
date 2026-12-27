@@ -16,28 +16,52 @@ const ALLOWED_EXTENSIONS = new Set([
   "tiff",
 ]);
 
-const BLOCKED_HOST_SUFFIXES = [
-  ".localhost",
-  ".local",
-  ".localdomain",
-  ".internal",
-  ".intranet",
-  ".lan",
-  ".corp",
-  ".home.arpa",
-  ".test",
-  ".invalid",
-  ".example",
+const BLOCKED_DOMAINS = [
+  // Local / private / reserved TLDs & internal domains
+  "localhost",
+  "local",
+  "localdomain",
+  "internal",
+  "intranet",
+  "lan",
+  "corp",
+  "home.arpa",
+  "test",
+  "invalid",
+  "example",
+  "metadata.goog",
+  // Wildcard loopback / IP-embedding / DNS-rebinding services
+  "nip.io",
+  "sslip.io",
+  "xip.io",
+  "xip.name",
+  "lvh.me",
+  "localtest.me",
+  "vcap.me",
+  "localho.st",
+  "traefik.me",
+  "rbndr.us",
+  "1u.ms",
+  "rebind.network",
+  "rebind.it",
 ];
 
 const BLOCKED_HOSTS = new Set([
   "localhost",
+  "ip6-localhost",
+  "ip6-loopback",
   "metadata",
   "metadata.google.internal",
+  "metadata.goog",
+  "metadata.azure.internal",
   "instance-data",
   "kubernetes.default",
   "kubernetes.default.svc",
 ]);
+
+function matchesBlockedDomain(host: string): boolean {
+  return BLOCKED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
 
 export interface UrlOptions {
   maxFiles?: number;
@@ -48,10 +72,31 @@ export function validateFileUrl(raw: unknown): string {
   if (typeof raw !== "string") {
     throw new AppError(400, "invalid_file_url", "Each file must be a public https URL string.");
   }
+  if (/[\u0000-\u001F\u007F]/.test(raw)) {
+    throw new AppError(400, "invalid_file_url", "File URL must not contain control characters.");
+  }
   const value = raw.trim();
   if (!value) throw new AppError(400, "invalid_file_url", "File URL must not be empty.");
   if (value.length > MAX_FILE_URL_LENGTH) {
     throw new AppError(400, "invalid_file_url", `File URL must be at most ${MAX_FILE_URL_LENGTH} characters.`);
+  }
+  if (/\s/.test(value)) {
+    throw new AppError(400, "invalid_file_url", "File URL must not contain whitespace.");
+  }
+  if (value.includes("\\")) {
+    throw new AppError(400, "invalid_file_url", "File URL must not contain backslashes.");
+  }
+
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(value);
+  if (!schemeMatch) {
+    throw new AppError(400, "invalid_file_url", "File URL is not a valid absolute URL.");
+  }
+  if (schemeMatch[1]!.toLowerCase() !== "https") {
+    throw new AppError(400, "invalid_file_url", "Only public https URLs are accepted.");
+  }
+  const authority = value.slice(schemeMatch[0].length).split(/[/?#]/, 1)[0] ?? "";
+  if (authority.includes("@")) {
+    throw new AppError(400, "invalid_file_url", "File URLs must not contain embedded credentials.");
   }
 
   let url: URL;
@@ -71,25 +116,31 @@ export function validateFileUrl(raw: unknown): string {
     throw new AppError(400, "invalid_file_url", "File URLs must use the default https port.");
   }
 
-  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  const rawHost = url.hostname.toLowerCase();
+  if (!rawHost || rawHost.includes("..")) {
+    throw new AppError(400, "invalid_file_url", "File URL has an invalid hostname.");
+  }
+  const host = rawHost.replace(/\.+$/, "");
   if (!host) throw new AppError(400, "invalid_file_url", "File URL has no hostname.");
 
-  if (host.startsWith("[") && host.endsWith("]")) {
-    assertPublicIpv6(host.slice(1, -1));
+  if ((host.startsWith("[") && host.endsWith("]")) || host.includes(":")) {
+    const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+    assertPublicIpv6(bare);
   } else if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
     assertPublicIpv4(host);
   } else {
-    if (BLOCKED_HOSTS.has(host)) {
-      throw new AppError(400, "blocked_file_url", "Private, local, or metadata hosts are not allowed.");
-    }
-    if (BLOCKED_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) {
-      throw new AppError(400, "blocked_file_url", "Private, local, or metadata hosts are not allowed.");
+    if (BLOCKED_HOSTS.has(host) || matchesBlockedDomain(host)) {
+      throw new AppError(
+        400,
+        "blocked_file_url",
+        "Private, local, metadata, or wildcard-loopback hosts are not allowed.",
+      );
     }
     if (!host.includes(".")) {
       throw new AppError(400, "blocked_file_url", "Single-label hosts are not allowed.");
     }
-    // Reject non-canonical numeric hosts (for example 0x7f000001 or 2130706433).
-    if (/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}$/i.test(host)) {
+    // Reject non-canonical numeric hosts (for example 0x7f000001, 0177.0.0.1, or 2130706433).
+    if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i.test(host)) {
       throw new AppError(400, "blocked_file_url", "Numeric host literals are not allowed.");
     }
   }
@@ -178,41 +229,50 @@ function assertPublicIpv4(host: string): void {
 
 function assertPublicIpv6(rawHost: string): void {
   const host = rawHost.toLowerCase();
-  const zone = host.indexOf("%");
-  const withoutZone = zone >= 0 ? host.slice(0, zone) : host;
-  const groups = expandIpv6(withoutZone);
+  if (host.includes("%")) {
+    throw new AppError(400, "blocked_file_url", "IPv6 zone identifiers are not allowed.");
+  }
+  const groups = expandIpv6(host);
   if (!groups) {
     throw new AppError(400, "blocked_file_url", "Invalid IPv6 address in file URL.");
   }
 
-  const [g0, g1, g2, g3, g4, g5] = groups;
-  const unspecifiedOrLoopback =
-    groups.slice(0, 7).every((group) => group === 0) && (groups[7] ?? 0) <= 1;
-  const uniqueLocal = (g0 & 0xfe00) === 0xfc00;
-  const linkLocal = (g0 & 0xffc0) === 0xfe80;
-  const multicast = (g0 & 0xff00) === 0xff00;
-  const documentation = g0 === 0x2001 && g1 === 0x0db8;
+  const [g0, g1, g2] = groups as [number, number, number, number, number, number, number, number];
+  const notGlobalUnicast = (g0 & 0xe000) !== 0x2000;
   const teredo = g0 === 0x2001 && g1 === 0x0000;
+  const benchmarking = g0 === 0x2001 && g1 === 0x0002 && g2 === 0x0000;
+  const orchid = g0 === 0x2001 && ((g1 & 0xfff0) === 0x0010 || (g1 & 0xfff0) === 0x0020);
+  const documentation = g0 === 0x2001 && g1 === 0x0db8;
   const sixToFour = g0 === 0x2002;
-  const nat64 = g0 === 0x0064 && g1 === 0xff9b;
-  const ipv4Mapped = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff;
+  const documentation2 = g0 === 0x3fff && g1 < 0x1000;
 
   if (
-    unspecifiedOrLoopback ||
-    uniqueLocal ||
-    linkLocal ||
-    multicast ||
-    documentation ||
+    notGlobalUnicast ||
     teredo ||
+    benchmarking ||
+    orchid ||
+    documentation ||
     sixToFour ||
-    nat64 ||
-    ipv4Mapped
+    documentation2
   ) {
     throw new AppError(400, "blocked_file_url", "Private, local, or metadata IPv6 addresses are not allowed.");
   }
 }
 
-function expandIpv6(host: string): number[] | null {
+function expandIpv6(raw: string): number[] | null {
+  let host = raw;
+  const lastColon = host.lastIndexOf(":");
+  if (lastColon >= 0 && host.slice(lastColon + 1).includes(".")) {
+    const ipv4Part = host.slice(lastColon + 1);
+    const octets = ipv4Part.split(".").map(Number);
+    if (octets.length !== 4 || octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) {
+      return null;
+    }
+    const hi = ((octets[0]! << 8) | octets[1]!).toString(16);
+    const lo = ((octets[2]! << 8) | octets[3]!).toString(16);
+    host = `${host.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+
   const halves = host.split("::");
   if (halves.length > 2) return null;
   const left = halves[0] ? halves[0].split(":") : [];

@@ -5,16 +5,17 @@
  * server-to-server token and must never be a key copied out of a frontend
  * bundle or another business repo.
  *
- * `GATEWAY_SHARED_SECRET` is optional. When set, every non-OPTIONS `/mcp`
- * request must also carry a matching `X-Gateway-Shared-Secret` header.
+ * `GATEWAY_SHARED_SECRET` is required. Every non-public `/mcp` request fails
+ * closed unless `X-Gateway-Shared-Secret` matches in constant time and
+ * `X-Access-Channel` equals `mcp-gateway`.
  */
 export interface Env {
   UPSTREAM_API_TOKEN?: string;
   GATEWAY_SHARED_SECRET?: string;
 
   /**
-   * `"1"` allows direct workers.dev calls that lack the gateway channel header.
-   * Grey-release self-test only; set to `"0"` once gateway wiring is live.
+   * Deprecated: kept for env compatibility only. Direct unauthenticated MCP
+   * execution is permanently disabled and cannot be re-enabled via this var.
    */
   ALLOW_DIRECT_MCP?: string;
 

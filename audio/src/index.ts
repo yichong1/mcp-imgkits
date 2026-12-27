@@ -1,4 +1,5 @@
 import { createMcpHandler } from "agents/mcp/server";
+import { headerValue, parseBearer, verifyGatewayRequest, type GatewayAuthResult } from "./auth";
 import {
   GATEWAY_ACCESS_CHANNEL,
   MCP_ROUTE,
@@ -26,22 +27,13 @@ function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, 
   });
 }
 
-function parseBearer(header: string | null): string | undefined {
-  if (!header) return undefined;
-  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
-  return match?.[1]?.trim() || undefined;
-}
-
-function headerValue(request: Request, name: string): string | undefined {
-  const value = request.headers.get(name)?.trim();
-  return value || undefined;
-}
-
-function unauthorized(message: string): Response {
+function authError(result: Extract<GatewayAuthResult, { ok: false }>): Response {
+  const extra: Record<string, string> =
+    result.status === 401 ? { "www-authenticate": 'Bearer realm="mcp-audio"' } : {};
   return jsonResponse(
-    { ok: false, error: { code: "unauthorized", message } },
-    401,
-    { "www-authenticate": 'Bearer realm="mcp-audio"' },
+    { ok: false, error: { code: result.code, message: result.message } },
+    result.status,
+    extra,
   );
 }
 
@@ -95,7 +87,7 @@ async function inspectMcpBody(request: Request): Promise<McpBodyInspection> {
   }
 
   const items = Array.isArray(body) ? body : [body];
-  if (items.length === 0) return { parsed: true, allPublic: true };
+  if (items.length === 0) return { parsed: true, allPublic: false };
 
   for (const item of items) {
     if (
@@ -144,7 +136,8 @@ export default {
         billing_note:
           "mcp-credit-gateway deducts credits before forwarding; this Worker never calls a charge endpoint.",
         direct_mcp_allowed: directMcpAllowed(env),
-        auth_note: "initialize/tools.list/ping public; tools/call requires Bearer",
+        auth_note:
+          "initialize/tools.list/ping public; tools/call requires verified mcp-credit-gateway (X-Gateway-Shared-Secret + X-Access-Channel + Bearer)",
         gateway: {
           public_endpoint: "https://mcp.imgkits.com/mcp",
           required_channel: GATEWAY_ACCESS_CHANNEL,
@@ -199,38 +192,17 @@ export default {
     }
 
     // Everything that can execute a tool, touch the upstream, or is unknown
-    // stays behind the existing gateway auth (mount convention A).
-    if (!token) {
-      return unauthorized(
-        "Missing Authorization header. Send `Authorization: Bearer sk_live_...` (issued by mcp-credit-gateway).",
-      );
-    }
-    if (!token.startsWith("sk_live_")) {
-      return unauthorized("Malformed API key. Expected a key beginning with `sk_live_`.");
-    }
-
-    // Optional additional gateway authenticity check. Only enforced when the
-    // secret is configured; the value is never logged or persisted.
-    const sharedSecret = env.GATEWAY_SHARED_SECRET?.trim();
-    if (sharedSecret) {
-      const providedSecret = request.headers.get("x-gateway-shared-secret");
-      if (providedSecret !== sharedSecret) {
-        return unauthorized("Missing or invalid X-Gateway-Shared-Secret.");
-      }
-    }
-
-    if (accessChannel !== GATEWAY_ACCESS_CHANNEL && !directMcpAllowed(env)) {
-      return unauthorized(
-        "Direct MCP access is disabled. Call this server through https://mcp.imgkits.com/mcp " +
-          "(mcp-credit-gateway forwards with `X-Access-Channel: mcp-gateway`). " +
-          "workers.dev grey-release self-test requires ALLOW_DIRECT_MCP=1.",
-      );
+    // must pass fail-closed gateway verification (constant-time shared secret
+    // + mcp-gateway channel + forwarded Bearer).
+    const auth = await verifyGatewayRequest(request, env);
+    if (!auth.ok) {
+      return authError(auth);
     }
 
     const handler = createHandler(env, {
-      authToken: token,
-      ...(chargeId ? { chargeId } : {}),
-      ...(accessChannel ? { accessChannel } : {}),
+      authToken: auth.authToken,
+      ...(auth.chargeId ? { chargeId: auth.chargeId } : {}),
+      accessChannel: auth.accessChannel,
     });
     return handler(request, env, _ctx);
   },

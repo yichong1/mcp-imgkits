@@ -20,7 +20,7 @@
     }
   },
   "vars": {
-    "ALLOW_DIRECT_MCP": "1",
+    "ALLOW_DIRECT_MCP": "0",
     "API_BASE_URL": "https://api.imgkits.com",
     "MINERU_BASE_PATH": "/api/mineru",
     "TRANSLATE_TEXT_PATH": "/translate/text",
@@ -28,7 +28,11 @@
     "UPSTREAM_TIMEOUT_MS": "30000",
     "JOB_POLL_INTERVAL_MS": "4000",
     "COST_PDF_TO_MARKDOWN_THEN_TRANSLATE": "2"
-  }
-  // UPSTREAM_API_TOKEN: wrangler secret put UPSTREAM_API_TOKEN (路B INTERNAL_SERVER_BEARER)
+  },
+  // Names only. Values are set with `wrangler secret put` (or .dev.vars locally).
+  // UPSTREAM_API_TOKEN: MinerU S2S bearer; GATEWAY_SHARED_SECRET: required for gateway auth.
   // Translate /translate/text is public — do NOT put a translate secret.
+  "secrets": {
+    "required": ["UPSTREAM_API_TOKEN", "GATEWAY_SHARED_SECRET"]
+  }
 }

@@ -4,8 +4,9 @@
  * Public ImgKits image upstreams do not use a Bearer token. Do not add a
  * frontend key or `UPSTREAM_API_TOKEN` here.
  *
- * `GATEWAY_SHARED_SECRET` is optional. When set, every non-public `/mcp`
- * request must also carry a matching `X-Gateway-Shared-Secret` header.
+ * `GATEWAY_SHARED_SECRET` is required. Every non-public `/mcp` request fails
+ * closed unless `X-Gateway-Shared-Secret` matches in constant time and
+ * `X-Access-Channel` equals `mcp-gateway`.
  *
  * `IMAGES` is the Cloudflare Images binding used by `compress_image`.
  */
@@ -39,8 +40,8 @@ export interface Env {
   IMAGES?: CfImages;
 
   /**
-   * `"1"` allows direct workers.dev calls that lack the gateway channel header.
-   * Grey-release self-test only; set to `"0"` once gateway wiring is live.
+   * Deprecated: kept for env compatibility only. Direct unauthenticated MCP
+   * execution is permanently disabled and cannot be re-enabled via this var.
    */
   ALLOW_DIRECT_MCP?: string;
 

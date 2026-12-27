@@ -15,9 +15,60 @@ describe("validatePdfUrl", () => {
   it("rejects non-http", () => {
     expect(() => validatePdfUrl("ftp://example.com/a.pdf", "file_url", 2048)).toThrow(/http/i);
   });
+  it("rejects SSRF, metadata, private IP, port, IPv6-mapped, and wildcard DNS URLs", () => {
+    const blocked = [
+      "http://127.0.0.1.nip.io/a.pdf",
+      "http://100-100-100-200.nip.io/a.pdf",
+      "https://127.0.0.1.sslip.io/a.pdf",
+      "https://127.0.0.1.xip.io/a.pdf",
+      "https://app.lvh.me/a.pdf",
+      "https://sub.localtest.me/a.pdf",
+      "https://app.vcap.me/a.pdf",
+      "http://100.100.100.200/latest/meta-data/x.pdf",
+      "http://169.254.169.254/latest/meta-data/x.pdf",
+      "http://169.254.170.2/v2/credentials",
+      "http://metadata.google.internal/a.pdf",
+      "http://metadata.goog/a.pdf",
+      "http://instance-data/a.pdf",
+      "http://127.0.0.1:4000/a.pdf",
+      "https://example.com:8443/a.pdf",
+      "http://[::ffff:100.100.100.200]/a.pdf",
+      "http://[::1]/a.pdf",
+      "http://@127.0.0.1/a.pdf",
+      "https://user:pass@example.com/a.pdf",
+      "https://example.com\\@127.0.0.1/a.pdf",
+      "https://example.com/a.pdf\r\n",
+      "http://intranet/a.pdf",
+    ];
+    for (const url of blocked) {
+      expect(() => validatePdfUrl(url, "file_url", 2048), `expected reject for ${url}`).toThrow();
+    }
+  });
 });
 
 describe("pdf_to_markdown_then_translate", () => {
+  it("blocks SSRF PDF URLs before any upstream fetch", async () => {
+    const { calls } = mockFetch(() => jsonResponse({ code: 0, data: {} }));
+    for (const bad of [
+      "http://127.0.0.1.nip.io/a.pdf",
+      "http://100.100.100.200/latest/meta-data/x.pdf",
+      "http://169.254.169.254/latest/meta-data/x.pdf",
+      "http://169.254.170.2/v2/credentials",
+      "http://metadata.google.internal/a.pdf",
+      "http://127.0.0.1:4000/a.pdf",
+      "http://[::ffff:100.100.100.200]/a.pdf",
+    ]) {
+      await expect(
+        pdfToMarkdownThenTranslate(testCtx, {
+          file_url: bad,
+          target_lang: "zh",
+          include_source_markdown: true,
+          wait_seconds: 5,
+        }),
+      ).rejects.toThrow();
+    }
+    expect(calls.length).toBe(0);
+  });
   it("creates mineru, polls, translates, returns bilingual", async () => {
     let polls = 0;
     const { calls } = mockFetch((url, init) => {

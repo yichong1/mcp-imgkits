@@ -20,7 +20,7 @@
     }
   },
   "vars": {
-    "ALLOW_DIRECT_MCP": "1",
+    "ALLOW_DIRECT_MCP": "0",
     "API_BASE_URL": "https://api.imgkits.com",
     "TANGOFLUX_CREATE_PATH": "/api/tangoflux/create",
     "TANGOFLUX_RESULT_PATH": "/api/tangoflux/result",
@@ -41,6 +41,10 @@
     "COST_GENERATE_SUBTITLES": "2",
     "COST_TEXT_TO_SPEECH": "2",
     "COST_CLONE_VOICE_TTS": "3"
+  },
+  // Names only. Values are set with `wrangler secret put` (or .dev.vars locally).
+  // UPSTREAM_API_TOKEN: backend S2S bearer; GATEWAY_SHARED_SECRET: required for gateway auth.
+  "secrets": {
+    "required": ["UPSTREAM_API_TOKEN", "GATEWAY_SHARED_SECRET"]
   }
-  // UPSTREAM_API_TOKEN: wrangler secret put UPSTREAM_API_TOKEN (路B INTERNAL_SERVER_BEARER)
 }

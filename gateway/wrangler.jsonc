@@ -37,9 +37,9 @@
     "MCP_MARKANY_UPSTREAM": "https://mcp-markany.409198933.workers.dev"
   },
   // Names only. Values are set with `wrangler secret put` and local `.dev.vars`.
-  // GATEWAY_SHARED_SECRET is optional and intentionally not in `required`.
+  // GATEWAY_SHARED_SECRET is required to authenticate gateway -> sub-worker calls.
   "secrets": {
-    "required": ["TICKET_ENCRYPTION_KEY", "ADMIN_TOKEN", "MINERU_S2S_BEARER"]
+    "required": ["TICKET_ENCRYPTION_KEY", "ADMIN_TOKEN", "MINERU_S2S_BEARER", "GATEWAY_SHARED_SECRET"]
   },
   "d1_databases": [
     {

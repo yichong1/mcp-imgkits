@@ -44,7 +44,8 @@ export function mockFetch(handler: FetchHandler): { calls: FetchCall[]; fetchMoc
 }
 
 export const testEnv: Env = {
-  ALLOW_DIRECT_MCP: "1",
+  GATEWAY_SHARED_SECRET: "test-gateway-shared-secret",
+  ALLOW_DIRECT_MCP: "0",
   AI_BASE_URL: "https://ai.test",
   API_BASE_URL: "https://api.test",
   USA_BASE_URL: "https://usa.test",

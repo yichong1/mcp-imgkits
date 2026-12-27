@@ -82,6 +82,8 @@ export async function separateStems(
     throw new ToolError("Provide exactly one of `audio_url` (start) or `job_id` (poll).", "invalid_arguments");
   }
 
+  const startAudioUrl = !rawJobId ? validateHttpUrl(rawAudioUrl!, "audio_url", MAX_AUDIO_URL_CHARS) : undefined;
+
   requireUpstreamBearer(ctx);
   const idempotencyKey = resolveIdempotencyKey(input.idempotency_key);
   const billed = await billTool(ctx, "separate_stems", idempotencyKey);
@@ -92,7 +94,7 @@ export async function separateStems(
     let created = false;
 
     if (!taskId) {
-      const audioUrl = validateHttpUrl(rawAudioUrl!, "audio_url", MAX_AUDIO_URL_CHARS);
+      const audioUrl = startAudioUrl!;
       const createPayload = await apiPost(ctx.env, spleeterCreatePath(ctx.env), {
         audio_url: audioUrl,
         model: "2stems",

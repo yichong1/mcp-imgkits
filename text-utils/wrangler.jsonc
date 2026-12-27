@@ -20,9 +20,12 @@
     }
   },
   "vars": {
-    "ALLOW_DIRECT_MCP": "1",
+    "ALLOW_DIRECT_MCP": "0",
     "COST_CONVERT_TEXT_STYLE": "1",
     "COST_COUNT_TEXT": "1"
+  },
+  // No UPSTREAM secrets — pure algorithm Worker. GATEWAY_SHARED_SECRET is required for gateway auth.
+  "secrets": {
+    "required": ["GATEWAY_SHARED_SECRET"]
   }
-  // No UPSTREAM secrets — pure algorithm Worker.
 }

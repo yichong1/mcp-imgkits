@@ -21,9 +21,8 @@
     }
   },
   "vars": {
-    // Grey-release self-test: allows workers.dev calls without X-Access-Channel.
-    // Set to "0" once mcp-credit-gateway is wired to this Worker.
-    "ALLOW_DIRECT_MCP": "1",
+    // Direct workers.dev execution is disabled; all tool calls must enter via mcp-credit-gateway.
+    "ALLOW_DIRECT_MCP": "0",
     "AI_BASE_URL": "https://ai.imgkits.com",
     // Documented placeholder until the single modern REST path is signed off.
     "ADD_WATERMARK_PATH": "/api/watermark",
@@ -40,9 +39,8 @@
     "COST_DECODE_BLIND_WATERMARK": "2"
   },
   // Names only. Values are set with `wrangler secret put` (or .dev.vars locally).
-  // GATEWAY_SHARED_SECRET and BLIND_WATERMARK_KEY are optional: set them only
-  // when you also configure the matching side (gateway header / server default).
+  // GATEWAY_SHARED_SECRET is required for gateway authentication; BLIND_WATERMARK_KEY is optional.
   "secrets": {
-    "required": ["UPSTREAM_API_TOKEN"]
+    "required": ["UPSTREAM_API_TOKEN", "GATEWAY_SHARED_SECRET"]
   }
 }
