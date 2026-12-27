@@ -18,6 +18,12 @@ export type GatewayAuthResult =
       status: 401 | 403;
       code: "unauthorized" | "forbidden" | "gateway_auth_not_configured";
       message: string;
+      alertReason:
+        | "gateway_auth_not_configured"
+        | "invalid_gateway_secret"
+        | "invalid_access_channel"
+        | "missing_gateway_bearer";
+      alertScope: "config" | "request";
     };
 
 export function parseBearer(header: string | null): string | undefined {
@@ -71,6 +77,8 @@ export async function verifyGatewayRequest(
       code: "gateway_auth_not_configured",
       message:
         "GATEWAY_SHARED_SECRET is not configured on this Worker. Direct MCP execution is disabled.",
+      alertReason: "gateway_auth_not_configured",
+      alertScope: "config",
     };
   }
 
@@ -82,6 +90,8 @@ export async function verifyGatewayRequest(
       code: "unauthorized",
       message:
         "Missing or invalid X-Gateway-Shared-Secret. Call this server through https://mcp.imgkits.com/mcp.",
+      alertReason: "invalid_gateway_secret",
+      alertScope: "request",
     };
   }
 
@@ -94,6 +104,8 @@ export async function verifyGatewayRequest(
       message:
         "Direct MCP access is disabled. Call this server through https://mcp.imgkits.com/mcp " +
         "(mcp-credit-gateway forwards with `X-Access-Channel: mcp-gateway`).",
+      alertReason: "invalid_access_channel",
+      alertScope: "request",
     };
   }
 
@@ -105,6 +117,8 @@ export async function verifyGatewayRequest(
       code: "unauthorized",
       message:
         "Missing Authorization header. Send `Authorization: Bearer ...` via mcp-credit-gateway.",
+      alertReason: "missing_gateway_bearer",
+      alertScope: "request",
     };
   }
 

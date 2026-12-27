@@ -13,6 +13,13 @@ import {
   directMcpAllowed,
 } from "./config";
 import type { Env } from "./env";
+import {
+  bindWaitUntil,
+  extractRequestMeta,
+  reportSecurityAlert,
+  type SecurityRequestMeta,
+  type WaitUntilFn,
+} from "./security-alert";
 import { createImgkitsCoreServer } from "./server";
 
 const CORS_HEADERS = {
@@ -103,6 +110,8 @@ export interface McpAuthContext {
   authToken: string;
   chargeId?: string;
   accessChannel?: string;
+  waitUntil?: WaitUntilFn;
+  requestMeta?: SecurityRequestMeta;
 }
 
 export function createHandler(env: Env, auth: McpAuthContext) {
@@ -114,6 +123,8 @@ export function createHandler(env: Env, auth: McpAuthContext) {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    const waitUntil = bindWaitUntil(ctx);
+    const requestMeta = extractRequestMeta(request);
 
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
       const tools: Record<string, { cost: number; type: "sync" }> = {};
@@ -176,6 +187,8 @@ export default {
           authToken: token ?? "",
           ...(chargeId ? { chargeId } : {}),
           ...(accessChannel ? { accessChannel } : {}),
+          waitUntil,
+          requestMeta,
         });
         return handler(request, env, ctx);
       }
@@ -183,6 +196,15 @@ export default {
 
     const auth = await verifyGatewayRequest(request, env);
     if (!auth.ok) {
+      reportSecurityAlert(env, waitUntil, {
+        workerName: SERVICE_NAME,
+        severity: "P1",
+        reasonCode: auth.alertReason,
+        scope: auth.alertScope,
+        route: url.pathname,
+        detail: auth.message,
+        requestMeta,
+      });
       return authError(auth);
     }
 
@@ -190,6 +212,8 @@ export default {
       authToken: auth.authToken,
       ...(auth.chargeId ? { chargeId: auth.chargeId } : {}),
       accessChannel: auth.accessChannel,
+      waitUntil,
+      requestMeta,
     });
     return handler(request, env, ctx);
   },

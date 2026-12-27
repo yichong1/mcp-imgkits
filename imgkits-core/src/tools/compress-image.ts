@@ -8,7 +8,7 @@ import {
   upstreamTimeoutMs,
 } from "../config";
 import type { CfImages, ToolContext } from "../env";
-import { ToolError, UpstreamError, errorMessage } from "../errors";
+import { ToolError, UpstreamError, errorMessage, withSecurityMeta } from "../errors";
 import { assertPublicUrl } from "../urls";
 import { sourceHost, withImageCall, type BilledCall } from "./common";
 
@@ -115,9 +115,13 @@ export async function fetchPublicImage(ctx: ToolContext, url: string): Promise<D
 
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel();
-    throw new ToolError(
-      "source_url redirected. Pass a direct image URL; this Worker does not follow redirects.",
+    throw withSecurityMeta(
+      new ToolError(
+        "source_url redirected. Pass a direct image URL; this Worker does not follow redirects.",
+        "image_redirect",
+      ),
       "image_redirect",
+      url,
     );
   }
   if (!response.ok) {

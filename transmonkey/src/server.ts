@@ -2,7 +2,8 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { SERVICE_NAME, SERVICE_VERSION, costFor } from "./config";
 import type { ToolContext } from "./env";
-import { toolErrorResult, toolJsonResult } from "./errors";
+import { ToolError, toolErrorResult, toolJsonResult } from "./errors";
+import { reportSecurityAlert } from "./security-alert";
 import { detectLanguageInputSchema, detectLanguageTool } from "./tools/detect-language";
 import { translateDocument, translateDocumentInputSchema } from "./tools/translate-document";
 import { translateImage, translateImageInputSchema } from "./tools/translate-image";
@@ -11,6 +12,39 @@ import { translateText, translateTextInputSchema } from "./tools/translate-text"
 
 function costLabel(cost: number): string {
   return cost === 0 ? "free" : `${cost} credit${cost === 1 ? "" : "s"}`;
+}
+
+function handleToolError(ctx: ToolContext, tool: string, error: unknown) {
+  let root: unknown = error;
+  while (root instanceof ToolError && root.originalCause instanceof ToolError) {
+    root = root.originalCause;
+  }
+  if (root instanceof ToolError) {
+    if (root.code === "blocked_url" || (root.code === "invalid_url" && root.securityReason)) {
+      reportSecurityAlert(ctx.env, ctx.waitUntil, {
+        workerName: SERVICE_NAME,
+        severity: "P1",
+        reasonCode: root.securityReason ?? root.code,
+        route: ctx.requestMeta?.path || "/mcp",
+        tool,
+        detail: root.message,
+        sample: root.securitySample,
+        requestMeta: ctx.requestMeta,
+      });
+    } else if (root.code === "upstream_redirect") {
+      reportSecurityAlert(ctx.env, ctx.waitUntil, {
+        workerName: SERVICE_NAME,
+        severity: "P2",
+        reasonCode: root.securityReason ?? "upstream_redirect",
+        route: ctx.requestMeta?.path || "/mcp",
+        tool,
+        detail: root.message,
+        sample: root.securitySample,
+        requestMeta: ctx.requestMeta,
+      });
+    }
+  }
+  return toolErrorResult(error);
 }
 
 export function createTransMonkeyServer(ctx: ToolContext): McpServer {
@@ -42,7 +76,7 @@ export function createTransMonkeyServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await translateText(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "translate_text", error);
       }
     },
   );
@@ -70,7 +104,7 @@ export function createTransMonkeyServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await translateDocument(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "translate_document", error);
       }
     },
   );
@@ -97,7 +131,7 @@ export function createTransMonkeyServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await translateImage(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "translate_image", error);
       }
     },
   );
@@ -122,7 +156,7 @@ export function createTransMonkeyServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await translateSubtitle(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "translate_subtitle", error);
       }
     },
   );
@@ -147,7 +181,7 @@ export function createTransMonkeyServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await detectLanguageTool(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "detect_language", error);
       }
     },
   );

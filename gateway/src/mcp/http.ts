@@ -6,6 +6,8 @@ export class AppError extends Error {
     readonly charged = false,
     readonly jobId?: string,
     readonly taskId?: string,
+    readonly securityReason?: string,
+    readonly securitySample?: string,
   ) {
     super(message);
     this.name = "AppError";

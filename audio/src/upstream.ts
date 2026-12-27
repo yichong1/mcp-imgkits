@@ -1,6 +1,6 @@
 import { apiBaseUrl, jobPollIntervalMs, upstreamTimeoutMs } from "./config";
 import type { Env } from "./env";
-import { errorMessage, UpstreamError } from "./errors";
+import { errorMessage, UpstreamError, withSecurityMeta } from "./errors";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -215,12 +215,16 @@ function upstreamHeaders(env: Env): Record<string, string> {
   return headers;
 }
 
-async function readUpstreamJson(response: Response): Promise<unknown> {
+async function readUpstreamJson(response: Response, targetPath?: string): Promise<unknown> {
   if (response.status >= 300 && response.status < 400) {
-    throw new UpstreamError(
-      `Audio upstream returned a redirect (HTTP ${response.status}); redirects are not followed.`,
-      response.status,
+    throw withSecurityMeta(
+      new UpstreamError(
+        `Audio upstream returned a redirect (HTTP ${response.status}); redirects are not followed.`,
+        response.status,
+        "upstream_redirect",
+      ),
       "upstream_redirect",
+      targetPath,
     );
   }
 
@@ -267,7 +271,7 @@ export async function postUpstream(env: Env, baseUrl: string, path: string, body
       "upstream_unreachable",
     );
   }
-  return readUpstreamJson(response);
+  return readUpstreamJson(response, path);
 }
 
 /** POST to the configured API base URL. */

@@ -8,7 +8,7 @@ import {
   upstreamTimeoutMs,
 } from "./config";
 import type { Env } from "./env";
-import { errorMessage, mapUpstreamHttpStatus, redactSecrets, UpstreamError } from "./errors";
+import { errorMessage, mapUpstreamHttpStatus, redactSecrets, UpstreamError, withSecurityMeta } from "./errors";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -455,10 +455,14 @@ export async function postUpstream(env: Env, baseUrl: string, path: string, body
   }
 
   if (response.status >= 300 && response.status < 400) {
-    throw new UpstreamError(
-      `Translation upstream returned a redirect (HTTP ${response.status}); redirects are not followed.`,
-      response.status,
+    throw withSecurityMeta(
+      new UpstreamError(
+        `Translation upstream returned a redirect (HTTP ${response.status}); redirects are not followed.`,
+        response.status,
+        "upstream_redirect",
+      ),
       "upstream_redirect",
+      path,
     );
   }
 

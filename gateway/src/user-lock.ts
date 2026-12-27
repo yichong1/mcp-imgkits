@@ -3,6 +3,7 @@ import { cacheKey, DAILY_DEBIT_CAP, MAX_ACTIVE_KEYS, RATE_LIMIT_PER_MINUTE, read
 import { decryptTicket, maskId } from "./crypto";
 import { dailyUsed, findLedger, getKeyById, userDailyUsed, type ApiKeyRow, type LedgerRow } from "./db";
 import { logEvent } from "./http";
+import { bindWaitUntil, reportSecurityAlert, type SecurityRequestMeta } from "./security-alert";
 import { UsaClient, UsaError } from "./usa";
 
 export type ResultBody = {
@@ -79,8 +80,12 @@ export class UserLock extends DurableObject<Env> {
     });
   }
 
-  async handle(keyId: string, call: PublicCall): Promise<GatewayResult> {
-    return this.enqueue(() => this.run(keyId, call));
+  async handle(
+    keyId: string,
+    call: PublicCall,
+    requestMeta?: Partial<SecurityRequestMeta>,
+  ): Promise<GatewayResult> {
+    return this.enqueue(() => this.run(keyId, call, requestMeta));
   }
 
   async mint(input: MintInput): Promise<MintOutput> {
@@ -106,7 +111,11 @@ export class UserLock extends DurableObject<Env> {
     });
   }
 
-  private async run(keyId: string, call: PublicCall): Promise<GatewayResult> {
+  private async run(
+    keyId: string,
+    call: PublicCall,
+    requestMeta?: Partial<SecurityRequestMeta>,
+  ): Promise<GatewayResult> {
     const key = await getKeyById(this.env.DB, keyId);
     if (!key || (this.ctx.id.name && this.ctx.id.name !== key.usa_user_id)) {
       return done(401, { ok: false, error: "invalid_api_key" });
@@ -122,7 +131,7 @@ export class UserLock extends DurableObject<Env> {
       return done(200, { ok: true, user: { id_masked: maskId(key.usa_user_id), app: key.from_app } });
     }
     if (call.op === "balance") return this.runBalance(key);
-    return this.runCharge(key, call);
+    return this.runCharge(key, call, requestMeta);
   }
 
   private takeRateToken(keyId: string): { ok: true } | { ok: false; retryAfter: number } {
@@ -169,6 +178,7 @@ export class UserLock extends DurableObject<Env> {
   private async runCharge(
     key: ApiKeyRow,
     call: Extract<PublicCall, { op: "charge" }>,
+    requestMeta?: Partial<SecurityRequestMeta>,
   ): Promise<GatewayResult> {
     const existing = await findLedger(this.env.DB, key.usa_user_id, call.idempotencyKey);
     if (existing) return this.replay(existing, call);
@@ -276,6 +286,19 @@ export class UserLock extends DurableObject<Env> {
         charge_id: chargeId,
         before: balanceBefore,
         after: balanceAfter,
+      });
+      reportSecurityAlert(this.env, bindWaitUntil(this.ctx), {
+        workerName: "mcp-credit-gateway",
+        severity: "P2",
+        reasonCode: "balance_did_not_drop",
+        route: requestMeta?.path || "/v1/charge",
+        tool: call.tool ?? "charge",
+        detail: `expected<=${balanceBefore - call.cost}, actual=${balanceAfter}`,
+        sample: `key_prefix=${key.key_prefix} charge_id=${chargeId} cost=${call.cost} before=${balanceBefore} after=${balanceAfter}`,
+        requestMeta: {
+          ...requestMeta,
+          ip: requestMeta?.ip || key.key_prefix,
+        },
       });
     }
 

@@ -1,3 +1,4 @@
+import { bindWaitUntil, extractRequestMeta } from "../security-alert";
 import { chargeCredits } from "./charge";
 import { defaultDeps, type RuntimeDeps } from "./deps";
 import { AppError, bearerToken, corsHeaders, json, logEvent, readJsonBody } from "./http";
@@ -14,6 +15,7 @@ export async function handleMcpRequest(
   request: Request,
   env: Env,
   deps: RuntimeDeps = defaultDeps(),
+  ctx?: ExecutionContext,
 ): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders(request) });
@@ -51,6 +53,8 @@ export async function handleMcpRequest(
       bearer: token ?? "",
       deps,
       charge: (input) => chargeCredits(env, { bearer: token ?? "", ...input }),
+      waitUntil: bindWaitUntil(ctx),
+      requestMeta: extractRequestMeta(request),
     });
     const headers = corsHeaders(request);
     if (response.status === 401) headers.set("www-authenticate", "Bearer");

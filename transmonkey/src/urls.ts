@@ -1,4 +1,4 @@
-import { ToolError } from "./errors";
+import { ToolError, withSecurityMeta } from "./errors";
 
 export const DEFAULT_MAX_URL_LENGTH = 2048;
 
@@ -52,8 +52,18 @@ const BLOCKED_DOMAINS = [
   "rebind.it",
 ];
 
+const CANONICAL_IPV4_RE = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/;
+const NUMERIC_LITERAL_HOST_RE =
+  /^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i;
+const DANGEROUS_SCHEME_WITHOUT_SLASHES_RE =
+  /^(?:file|gopher|dict|ftp|ftps|php|phar|javascript|data|ldap|ldaps|smb|sftp|ssh|telnet|tftp|vbscript|jar|netdoc|expect):/i;
+
 function matchesBlockedDomain(host: string): boolean {
   return BLOCKED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+function isMalformedNumericHost(host: string): boolean {
+  return NUMERIC_LITERAL_HOST_RE.test(host) && !CANONICAL_IPV4_RE.test(host);
 }
 
 /**
@@ -67,7 +77,11 @@ export function assertPublicUrl(raw: string, field: string, maxLength = DEFAULT_
     throw new ToolError(`${field} is not a valid absolute URL.`, "invalid_url");
   }
   if (/[\u0000-\u001F\u007F]/.test(raw)) {
-    throw new ToolError(`${field} must not contain control characters.`, "invalid_url");
+    throw withSecurityMeta(
+      new ToolError(`${field} must not contain control characters.`, "invalid_url"),
+      "invalid_url_control_chars",
+      raw,
+    );
   }
   const value = raw.trim();
   if (!value) {
@@ -80,20 +94,56 @@ export function assertPublicUrl(raw: string, field: string, maxLength = DEFAULT_
     throw new ToolError(`${field} must not contain whitespace.`, "invalid_url");
   }
   if (value.includes("\\")) {
-    throw new ToolError(`${field} must not contain backslashes.`, "invalid_url");
+    throw withSecurityMeta(
+      new ToolError(`${field} must not contain backslashes.`, "invalid_url"),
+      "invalid_url_backslash",
+      value,
+    );
   }
 
   const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(value);
   if (!schemeMatch) {
+    if (DANGEROUS_SCHEME_WITHOUT_SLASHES_RE.test(value)) {
+      throw withSecurityMeta(
+        new ToolError(`${field} is not a valid absolute URL.`, "invalid_url"),
+        "invalid_url_scheme",
+        value,
+      );
+    }
     throw new ToolError(`${field} is not a valid absolute URL.`, "invalid_url");
   }
   const scheme = schemeMatch[1]!.toLowerCase();
   if (scheme !== "http" && scheme !== "https") {
-    throw new ToolError(`${field} must use http or https.`, "invalid_url");
+    throw withSecurityMeta(
+      new ToolError(`${field} must use http or https.`, "invalid_url"),
+      "invalid_url_scheme",
+      value,
+    );
   }
   const authority = value.slice(schemeMatch[0].length).split(/[/?#]/, 1)[0] ?? "";
   if (authority.includes("@")) {
-    throw new ToolError(`${field} must not contain embedded credentials.`, "invalid_url");
+    throw withSecurityMeta(
+      new ToolError(`${field} must not contain embedded credentials.`, "invalid_url"),
+      "invalid_url_userinfo",
+      value,
+    );
+  }
+
+  // Reject malformed/non-canonical numeric IP literals BEFORE WHATWG URL normalizes them
+  // (e.g. 0x08080808, 0x7f000001, 0177.0.0.1, 2130706433, 127.1).
+  if (!authority.startsWith("[")) {
+    const colonIdx = authority.indexOf(":");
+    if (colonIdx < 0 || authority.indexOf(":", colonIdx + 1) < 0) {
+      const rawAuthorityHost = colonIdx >= 0 ? authority.slice(0, colonIdx) : authority;
+      const trimmedAuthorityHost = rawAuthorityHost.toLowerCase().replace(/\.+$/, "");
+      if (trimmedAuthorityHost && isMalformedNumericHost(trimmedAuthorityHost)) {
+        throw withSecurityMeta(
+          new ToolError(`${field} must not use a numeric host literal.`, "blocked_url"),
+          "blocked_url",
+          value,
+        );
+      }
+    }
   }
 
   let url: URL;
@@ -104,17 +154,29 @@ export function assertPublicUrl(raw: string, field: string, maxLength = DEFAULT_
   }
 
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new ToolError(`${field} must use http or https.`, "invalid_url");
+    throw withSecurityMeta(
+      new ToolError(`${field} must use http or https.`, "invalid_url"),
+      "invalid_url_scheme",
+      value,
+    );
   }
   if (url.username || url.password) {
-    throw new ToolError(`${field} must not contain embedded credentials.`, "invalid_url");
+    throw withSecurityMeta(
+      new ToolError(`${field} must not contain embedded credentials.`, "invalid_url"),
+      "invalid_url_userinfo",
+      value,
+    );
   }
   if (url.port) {
     const defaultPort = url.protocol === "https:" ? "443" : "80";
     if (url.port !== defaultPort) {
-      throw new ToolError(
-        `${field} must use the default port (80 for http, 443 for https).`,
+      throw withSecurityMeta(
+        new ToolError(
+          `${field} must use the default port (80 for http, 443 for https).`,
+          "blocked_url",
+        ),
         "blocked_url",
+        value,
       );
     }
   }
@@ -130,33 +192,45 @@ export function assertPublicUrl(raw: string, field: string, maxLength = DEFAULT_
 
   if ((host.startsWith("[") && host.endsWith("]")) || host.includes(":")) {
     const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
-    assertPublicIpv6(bare, field);
+    assertPublicIpv6(bare, field, value);
     return url.toString();
   }
 
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
-    assertPublicIpv4(host, field);
+    assertPublicIpv4(host, field, value);
     return url.toString();
   }
 
   if (BLOCKED_HOSTS.has(host) || matchesBlockedDomain(host)) {
-    throw new ToolError(
-      `${field} points to a private, local, metadata, or wildcard-loopback host.`,
+    throw withSecurityMeta(
+      new ToolError(
+        `${field} points to a private, local, metadata, or wildcard-loopback host.`,
+        "blocked_url",
+      ),
       "blocked_url",
+      value,
     );
   }
   if (!host.includes(".")) {
-    throw new ToolError(`${field} must use a public multi-label hostname.`, "blocked_url");
+    throw withSecurityMeta(
+      new ToolError(`${field} must use a public multi-label hostname.`, "blocked_url"),
+      "blocked_url",
+      value,
+    );
   }
   // Reject non-canonical numeric hosts such as 0x7f000001, 0177.0.0.1, or 2130706433.
-  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i.test(host)) {
-    throw new ToolError(`${field} must not use a numeric host literal.`, "blocked_url");
+  if (NUMERIC_LITERAL_HOST_RE.test(host)) {
+    throw withSecurityMeta(
+      new ToolError(`${field} must not use a numeric host literal.`, "blocked_url"),
+      "blocked_url",
+      value,
+    );
   }
 
   return url.toString();
 }
 
-function assertPublicIpv4(host: string, field: string): void {
+function assertPublicIpv4(host: string, field: string, sample: string): void {
   const parts = host.split(".").map(Number);
   if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
     throw new ToolError(`${field} has an invalid IPv4 address.`, "invalid_url");
@@ -177,24 +251,33 @@ function assertPublicIpv4(host: string, field: string): void {
     (a === 203 && b === 0 && c === 113) ||
     a >= 224;
   if (blocked) {
-    throw new ToolError(`${field} points to a private or reserved IPv4 address.`, "blocked_url");
+    throw withSecurityMeta(
+      new ToolError(`${field} points to a private or reserved IPv4 address.`, "blocked_url"),
+      "blocked_url",
+      sample,
+    );
   }
 }
 
-function assertPublicIpv6(rawHost: string, field: string): void {
+function assertPublicIpv6(rawHost: string, field: string, sample: string): void {
   const host = rawHost.toLowerCase();
   if (host.includes("%")) {
-    throw new ToolError(`${field} must not contain an IPv6 zone identifier.`, "blocked_url");
+    throw withSecurityMeta(
+      new ToolError(`${field} must not contain an IPv6 zone identifier.`, "blocked_url"),
+      "blocked_url",
+      sample,
+    );
   }
   const groups = expandIpv6(host);
   if (!groups) {
-    throw new ToolError(`${field} has an invalid IPv6 address.`, "blocked_url");
+    throw withSecurityMeta(
+      new ToolError(`${field} has an invalid IPv6 address.`, "blocked_url"),
+      "blocked_url",
+      sample,
+    );
   }
 
   const [g0, g1, g2] = groups as [number, number, number, number, number, number, number, number];
-  // Only global unicast (2000::/3) is potentially public. Everything outside it
-  // (::, ::1, ::/96, ::ffff:0:0/96, 64:ff9b::/96, 100::/64, fc00::/7, fe80::/10,
-  // fec0::/10, ff00::/8, etc.) is non-public.
   const notGlobalUnicast = (g0 & 0xe000) !== 0x2000;
   const teredo = g0 === 0x2001 && g1 === 0x0000;
   const benchmarking = g0 === 0x2001 && g1 === 0x0002 && g2 === 0x0000;
@@ -212,13 +295,16 @@ function assertPublicIpv6(rawHost: string, field: string): void {
     sixToFour ||
     documentation2
   ) {
-    throw new ToolError(`${field} points to a private or reserved IPv6 address.`, "blocked_url");
+    throw withSecurityMeta(
+      new ToolError(`${field} points to a private or reserved IPv6 address.`, "blocked_url"),
+      "blocked_url",
+      sample,
+    );
   }
 }
 
 function expandIpv6(raw: string): number[] | null {
   let host = raw;
-  // Support embedded dotted-quad IPv4 suffix (e.g. ::ffff:100.100.100.200).
   const lastColon = host.lastIndexOf(":");
   if (lastColon >= 0 && host.slice(lastColon + 1).includes(".")) {
     const ipv4Part = host.slice(lastColon + 1);

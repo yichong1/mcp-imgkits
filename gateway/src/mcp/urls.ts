@@ -61,8 +61,52 @@ const BLOCKED_HOSTS = new Set([
   "kubernetes.default.svc",
 ]);
 
+const CANONICAL_IPV4_RE = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/;
+const NUMERIC_LITERAL_HOST_RE =
+  /^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i;
+const DANGEROUS_SCHEME_WITHOUT_SLASHES_RE =
+  /^(?:file|gopher|dict|ftp|ftps|php|phar|javascript|data|ldap|ldaps|smb|sftp|ssh|telnet|tftp|vbscript|jar|netdoc|expect):/i;
+
 function matchesBlockedDomain(host: string): boolean {
   return BLOCKED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+function isMalformedNumericHost(host: string): boolean {
+  return NUMERIC_LITERAL_HOST_RE.test(host) && !CANONICAL_IPV4_RE.test(host);
+}
+
+function isSuspiciousHttpAuthority(authority: string): boolean {
+  if (!authority) return false;
+  if (authority.includes("@")) return true;
+  if (authority.startsWith("[")) {
+    const closeIdx = authority.indexOf("]");
+    if (closeIdx < 0) return false;
+    const bare = authority.slice(1, closeIdx);
+    try {
+      assertPublicIpv6(bare, authority);
+    } catch {
+      return true;
+    }
+    const rest = authority.slice(closeIdx + 1);
+    return Boolean(rest && rest !== ":80");
+  }
+  const colonIdx = authority.indexOf(":");
+  if (colonIdx >= 0 && authority.indexOf(":", colonIdx + 1) >= 0) return false;
+  const rawHost = colonIdx >= 0 ? authority.slice(0, colonIdx) : authority;
+  const rawPort = colonIdx >= 0 ? authority.slice(colonIdx + 1) : "";
+  if (rawPort && rawPort !== "80") return true;
+  const host = rawHost.toLowerCase().replace(/\.+$/, "");
+  if (!host) return false;
+  if (isMalformedNumericHost(host)) return true;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
+    try {
+      assertPublicIpv4(host, authority);
+    } catch {
+      return true;
+    }
+    return false;
+  }
+  return BLOCKED_HOSTS.has(host) || matchesBlockedDomain(host) || !host.includes(".");
 }
 
 export interface UrlOptions {
@@ -75,7 +119,16 @@ export function validateFileUrl(raw: unknown): string {
     throw new AppError(400, "invalid_file_url", "Each file must be a public https URL string.");
   }
   if (/[\u0000-\u001F\u007F]/.test(raw)) {
-    throw new AppError(400, "invalid_file_url", "File URL must not contain control characters.");
+    throw new AppError(
+      400,
+      "invalid_file_url",
+      "File URL must not contain control characters.",
+      false,
+      undefined,
+      undefined,
+      "invalid_file_url_control_chars",
+      raw,
+    );
   }
   const value = raw.trim();
   if (!value) throw new AppError(400, "invalid_file_url", "File URL must not be empty.");
@@ -86,19 +139,87 @@ export function validateFileUrl(raw: unknown): string {
     throw new AppError(400, "invalid_file_url", "File URL must not contain whitespace.");
   }
   if (value.includes("\\")) {
-    throw new AppError(400, "invalid_file_url", "File URL must not contain backslashes.");
+    throw new AppError(
+      400,
+      "invalid_file_url",
+      "File URL must not contain backslashes.",
+      false,
+      undefined,
+      undefined,
+      "invalid_file_url_backslash",
+      value,
+    );
   }
 
   const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(value);
   if (!schemeMatch) {
+    if (DANGEROUS_SCHEME_WITHOUT_SLASHES_RE.test(value)) {
+      throw new AppError(
+        400,
+        "invalid_file_url",
+        "File URL is not a valid absolute URL.",
+        false,
+        undefined,
+        undefined,
+        "invalid_file_url_scheme",
+        value,
+      );
+    }
     throw new AppError(400, "invalid_file_url", "File URL is not a valid absolute URL.");
   }
-  if (schemeMatch[1]!.toLowerCase() !== "https") {
-    throw new AppError(400, "invalid_file_url", "Only public https URLs are accepted.");
-  }
+  const scheme = schemeMatch[1]!.toLowerCase();
   const authority = value.slice(schemeMatch[0].length).split(/[/?#]/, 1)[0] ?? "";
+  if (scheme !== "https") {
+    const securityReason =
+      scheme !== "http"
+        ? "invalid_file_url_scheme"
+        : isSuspiciousHttpAuthority(authority)
+          ? "blocked_file_url"
+          : undefined;
+    throw new AppError(
+      400,
+      "invalid_file_url",
+      "Only public https URLs are accepted.",
+      false,
+      undefined,
+      undefined,
+      securityReason,
+      securityReason ? value : undefined,
+    );
+  }
   if (authority.includes("@")) {
-    throw new AppError(400, "invalid_file_url", "File URLs must not contain embedded credentials.");
+    throw new AppError(
+      400,
+      "invalid_file_url",
+      "File URLs must not contain embedded credentials.",
+      false,
+      undefined,
+      undefined,
+      "invalid_file_url_userinfo",
+      value,
+    );
+  }
+
+  // Reject malformed/non-canonical numeric IP literals BEFORE WHATWG URL normalizes them
+  // (e.g. 0x08080808, 0x7f000001, 0177.0.0.1, 2130706433, 127.1).
+  if (!authority.startsWith("[")) {
+    const colonIdx = authority.indexOf(":");
+    if (colonIdx < 0 || authority.indexOf(":", colonIdx + 1) < 0) {
+      const rawAuthorityHost = colonIdx >= 0 ? authority.slice(0, colonIdx) : authority;
+      const trimmedAuthorityHost = rawAuthorityHost.toLowerCase().replace(/\.+$/, "");
+      if (trimmedAuthorityHost && isMalformedNumericHost(trimmedAuthorityHost)) {
+        throw new AppError(
+          400,
+          "blocked_file_url",
+          "Numeric host literals are not allowed.",
+          false,
+          undefined,
+          undefined,
+          "blocked_file_url",
+          value,
+        );
+      }
+    }
   }
 
   let url: URL;
@@ -109,13 +230,40 @@ export function validateFileUrl(raw: unknown): string {
   }
 
   if (url.protocol !== "https:") {
-    throw new AppError(400, "invalid_file_url", "Only public https URLs are accepted.");
+    throw new AppError(
+      400,
+      "invalid_file_url",
+      "Only public https URLs are accepted.",
+      false,
+      undefined,
+      undefined,
+      "invalid_file_url_scheme",
+      value,
+    );
   }
   if (url.username || url.password) {
-    throw new AppError(400, "invalid_file_url", "File URLs must not contain embedded credentials.");
+    throw new AppError(
+      400,
+      "invalid_file_url",
+      "File URLs must not contain embedded credentials.",
+      false,
+      undefined,
+      undefined,
+      "invalid_file_url_userinfo",
+      value,
+    );
   }
   if (url.port && url.port !== "443") {
-    throw new AppError(400, "invalid_file_url", "File URLs must use the default https port.");
+    throw new AppError(
+      400,
+      "invalid_file_url",
+      "File URLs must use the default https port.",
+      false,
+      undefined,
+      undefined,
+      "invalid_file_url_port",
+      value,
+    );
   }
 
   const rawHost = url.hostname.toLowerCase();
@@ -127,23 +275,46 @@ export function validateFileUrl(raw: unknown): string {
 
   if ((host.startsWith("[") && host.endsWith("]")) || host.includes(":")) {
     const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
-    assertPublicIpv6(bare);
+    assertPublicIpv6(bare, value);
   } else if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
-    assertPublicIpv4(host);
+    assertPublicIpv4(host, value);
   } else {
     if (BLOCKED_HOSTS.has(host) || matchesBlockedDomain(host)) {
       throw new AppError(
         400,
         "blocked_file_url",
         "Private, local, metadata, or wildcard-loopback hosts are not allowed.",
+        false,
+        undefined,
+        undefined,
+        "blocked_file_url",
+        value,
       );
     }
     if (!host.includes(".")) {
-      throw new AppError(400, "blocked_file_url", "Single-label hosts are not allowed.");
+      throw new AppError(
+        400,
+        "blocked_file_url",
+        "Single-label hosts are not allowed.",
+        false,
+        undefined,
+        undefined,
+        "blocked_file_url",
+        value,
+      );
     }
     // Reject non-canonical numeric hosts (for example 0x7f000001, 0177.0.0.1, or 2130706433).
-    if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i.test(host)) {
-      throw new AppError(400, "blocked_file_url", "Numeric host literals are not allowed.");
+    if (NUMERIC_LITERAL_HOST_RE.test(host)) {
+      throw new AppError(
+        400,
+        "blocked_file_url",
+        "Numeric host literals are not allowed.",
+        false,
+        undefined,
+        undefined,
+        "blocked_file_url",
+        value,
+      );
     }
   }
 
@@ -201,13 +372,22 @@ function extensionOf(pathname: string): string {
   return decoded.slice(dot + 1).toLowerCase();
 }
 
-function assertPublicIpv4(host: string): void {
+function assertPublicIpv4(host: string, sample: string): void {
   const parts = host.split(".").map((part) => Number(part));
   if (
     parts.length !== 4 ||
     parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)
   ) {
-    throw new AppError(400, "blocked_file_url", "Invalid IP address in file URL.");
+    throw new AppError(
+      400,
+      "blocked_file_url",
+      "Invalid IP address in file URL.",
+      false,
+      undefined,
+      undefined,
+      "blocked_file_url",
+      sample,
+    );
   }
   const [a, b, c] = parts as [number, number, number, number];
   const blocked =
@@ -225,18 +405,45 @@ function assertPublicIpv4(host: string): void {
     (a === 203 && b === 0 && c === 113) ||
     a >= 224;
   if (blocked) {
-    throw new AppError(400, "blocked_file_url", "Private, local, or metadata IP addresses are not allowed.");
+    throw new AppError(
+      400,
+      "blocked_file_url",
+      "Private, local, or metadata IP addresses are not allowed.",
+      false,
+      undefined,
+      undefined,
+      "blocked_file_url",
+      sample,
+    );
   }
 }
 
-function assertPublicIpv6(rawHost: string): void {
+function assertPublicIpv6(rawHost: string, sample: string): void {
   const host = rawHost.toLowerCase();
   if (host.includes("%")) {
-    throw new AppError(400, "blocked_file_url", "IPv6 zone identifiers are not allowed.");
+    throw new AppError(
+      400,
+      "blocked_file_url",
+      "IPv6 zone identifiers are not allowed.",
+      false,
+      undefined,
+      undefined,
+      "blocked_file_url",
+      sample,
+    );
   }
   const groups = expandIpv6(host);
   if (!groups) {
-    throw new AppError(400, "blocked_file_url", "Invalid IPv6 address in file URL.");
+    throw new AppError(
+      400,
+      "blocked_file_url",
+      "Invalid IPv6 address in file URL.",
+      false,
+      undefined,
+      undefined,
+      "blocked_file_url",
+      sample,
+    );
   }
 
   const [g0, g1, g2] = groups as [number, number, number, number, number, number, number, number];
@@ -257,7 +464,16 @@ function assertPublicIpv6(rawHost: string): void {
     sixToFour ||
     documentation2
   ) {
-    throw new AppError(400, "blocked_file_url", "Private, local, or metadata IPv6 addresses are not allowed.");
+    throw new AppError(
+      400,
+      "blocked_file_url",
+      "Private, local, or metadata IPv6 addresses are not allowed.",
+      false,
+      undefined,
+      undefined,
+      "blocked_file_url",
+      sample,
+    );
   }
 }
 

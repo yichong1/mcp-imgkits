@@ -17,3 +17,8 @@ MINERU_S2S_BEARER="replace-with-separately-issued-s2s-bearer"
 # Optional shared secret forwarded to the upstream as X-Gateway-Shared-Secret.
 # Leave unset when the upstream does not require it.
 # GATEWAY_SHARED_SECRET="replace-with-upstream-shared-secret"
+# Optional Feishu security alert webhook & HMAC signing secret (set via `wrangler secret put`).
+# Leave unset (or set FEISHU_ALERT_ENABLED="0") to disable security alerts with zero overhead.
+# FEISHU_SECURITY_WEBHOOK_URL="https://open.feishu.cn/open-apis/bot/v2/hook/replace-me"
+# FEISHU_SECURITY_WEBHOOK_SECRET="replace-with-optional-feishu-sign-secret"
+# FEISHU_ALERT_ENABLED="1"

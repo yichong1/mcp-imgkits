@@ -10,7 +10,7 @@ import {
   removeWatermarkRateWindowMs,
 } from "../config";
 import type { ToolContext } from "../env";
-import { ToolError } from "../errors";
+import { ToolError, withSecurityMeta } from "../errors";
 import { consumeRemoveWatermarkRateLimit, hashCallerKey } from "../rate-limit";
 import { aiPost, deepFindString, extractOutputUrl } from "../upstream";
 import { assertPublicUrl } from "../urls";
@@ -136,17 +136,21 @@ export async function removeWatermark(
       source_host: sourceHost,
       mask_mode: maskMode,
     });
-    throw new ToolError(
-      `remove_watermark rate limit exceeded (${limit} calls per ${Math.round(windowMs / 1000)} seconds for this caller).`,
+    throw withSecurityMeta(
+      new ToolError(
+        `remove_watermark rate limit exceeded (${limit} calls per ${Math.round(windowMs / 1000)} seconds for this caller).`,
+        "rate_limited",
+        {
+          copyright: COPYRIGHT_NOTICE,
+          audit_id: auditId,
+          limit,
+          window_ms: windowMs,
+          retry_after_seconds: retryAfterSeconds,
+        },
+        429,
+      ),
       "rate_limited",
-      {
-        copyright: COPYRIGHT_NOTICE,
-        audit_id: auditId,
-        limit,
-        window_ms: windowMs,
-        retry_after_seconds: retryAfterSeconds,
-      },
-      429,
+      sourceUrl,
     );
   }
 

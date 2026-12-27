@@ -1,3 +1,5 @@
+import type { SecurityAlertEnv, SecurityRequestMeta, WaitUntilFn } from "./security-alert";
+
 /**
  * Bindings and vars this Worker expects.
  *
@@ -35,7 +37,7 @@ export interface CfImages {
   info?(stream: ReadableStream<Uint8Array>): Promise<CfImageInfo>;
 }
 
-export interface Env {
+export interface Env extends SecurityAlertEnv {
   GATEWAY_SHARED_SECRET?: string;
   IMAGES?: CfImages;
 
@@ -80,4 +82,8 @@ export interface ToolContext {
   chargeId?: string;
   /** Optional `X-Access-Channel` (e.g. `mcp-gateway`). */
   accessChannel?: string;
+  /** Optional Worker ExecutionContext.waitUntil hook for non-blocking security alerts. */
+  waitUntil?: WaitUntilFn;
+  /** Optional request metadata for security alert attribution. */
+  requestMeta?: SecurityRequestMeta;
 }

@@ -4,8 +4,16 @@ import { getPublicKeyById } from "./db";
 import { htmlResponse, renderHome, renderPrivacy } from "./html";
 import { HttpError, isRecord, json, logEvent, readJson } from "./http";
 import { parseBearer, resolveKey } from "./keys";
+import { defaultDeps } from "./mcp/deps";
 import { handleMcpRequest } from "./mcp/app";
 import { README_MARKDOWN } from "./readme-text";
+import {
+  bindWaitUntil,
+  extractRequestMeta,
+  reportSecurityAlert,
+  type SecurityRequestMeta,
+  type WaitUntilFn,
+} from "./security-alert";
 import { UserLock, type PublicCall } from "./user-lock";
 
 export { UserLock };
@@ -22,12 +30,49 @@ function requestIdOf(): string {
   return crypto.randomUUID();
 }
 
-async function requireAdmin(request: Request, env: Env): Promise<void> {
+interface AlertContext {
+  waitUntil?: WaitUntilFn;
+  requestMeta: SecurityRequestMeta;
+  ctx?: ExecutionContext;
+}
+
+async function requireAdmin(request: Request, env: Env, alertCtx: AlertContext): Promise<void> {
   const configured = env.ADMIN_TOKEN?.trim() ?? "";
-  if (configured.length < 16) throw new HttpError(500, "misconfigured");
+  if (configured.length < 16) {
+    reportSecurityAlert(env, alertCtx.waitUntil, {
+      workerName: "mcp-credit-gateway",
+      severity: "P1",
+      reasonCode: "misconfigured",
+      scope: "config",
+      route: alertCtx.requestMeta.path,
+      detail: "ADMIN_TOKEN missing or shorter than 16 chars",
+      requestMeta: alertCtx.requestMeta,
+    });
+    throw new HttpError(500, "misconfigured");
+  }
   const presented = (request.headers.get("x-admin-token") ?? "").trim();
-  if (!presented || presented.length > 512) throw new HttpError(401, "invalid_admin_token");
-  if (!(await timingSafeEqual(presented, configured))) throw new HttpError(401, "invalid_admin_token");
+  if (!presented || presented.length > 512) {
+    reportSecurityAlert(env, alertCtx.waitUntil, {
+      workerName: "mcp-credit-gateway",
+      severity: "P1",
+      reasonCode: "invalid_admin_token",
+      route: alertCtx.requestMeta.path,
+      detail: !presented ? "missing x-admin-token" : "x-admin-token exceeds max length",
+      requestMeta: alertCtx.requestMeta,
+    });
+    throw new HttpError(401, "invalid_admin_token");
+  }
+  if (!(await timingSafeEqual(presented, configured))) {
+    reportSecurityAlert(env, alertCtx.waitUntil, {
+      workerName: "mcp-credit-gateway",
+      severity: "P1",
+      reasonCode: "invalid_admin_token",
+      route: alertCtx.requestMeta.path,
+      detail: "x-admin-token mismatch",
+      requestMeta: alertCtx.requestMeta,
+    });
+    throw new HttpError(401, "invalid_admin_token");
+  }
 }
 
 function optionalText(value: unknown, max: number, code: string): string | null {
@@ -92,7 +137,13 @@ function normalizeLedgerStatus(raw: string | null): string {
   throw new HttpError(400, "invalid_status");
 }
 
-async function publicCall(request: Request, env: Env, call: PublicCall, path: string): Promise<Response> {
+async function publicCall(
+  request: Request,
+  env: Env,
+  call: PublicCall,
+  path: string,
+  alertCtx: AlertContext,
+): Promise<Response> {
   const parsed = parseBearer(request);
   if (!("token" in parsed)) {
     logEvent("info", { message: "public", path, status: 401, key_prefix: parsed.prefix, error: "invalid_api_key" });
@@ -104,7 +155,11 @@ async function publicCall(request: Request, env: Env, call: PublicCall, path: st
     logEvent("info", { message: "public", path, status: 401, key_prefix: resolved.key_prefix, error });
     return json({ ok: false, error }, 401);
   }
-  const result = await env.USER_LOCK.getByName(resolved.usa_user_id).handle(resolved.id, call);
+  const result = await env.USER_LOCK.getByName(resolved.usa_user_id).handle(
+    resolved.id,
+    call,
+    alertCtx.requestMeta,
+  );
   if (result.status === 401) {
     try {
       await env.KEY_CACHE.delete(cacheKey(resolved.key_hash));
@@ -127,8 +182,8 @@ async function publicCall(request: Request, env: Env, call: PublicCall, path: st
   return json(result.body, result.status, extra);
 }
 
-async function adminMint(request: Request, env: Env): Promise<Response> {
-  await requireAdmin(request, env);
+async function adminMint(request: Request, env: Env, alertCtx: AlertContext): Promise<Response> {
+  await requireAdmin(request, env, alertCtx);
   const { usaUserId, fromApp, ticket, emailMasked } = validateMintBody(await readJson(request));
   const { plaintext, prefix } = generateApiKey();
   const keyHash = await sha256Hex(plaintext);
@@ -167,8 +222,13 @@ async function adminMint(request: Request, env: Env): Promise<Response> {
   });
 }
 
-async function adminRevoke(request: Request, env: Env, keyId: string): Promise<Response> {
-  await requireAdmin(request, env);
+async function adminRevoke(
+  request: Request,
+  env: Env,
+  keyId: string,
+  alertCtx: AlertContext,
+): Promise<Response> {
+  await requireAdmin(request, env, alertCtx);
   if (!/^[0-9a-f-]{36}$/i.test(keyId)) throw new HttpError(404, "not_found");
   const row = await getPublicKeyById(env.DB, keyId);
   if (!row) throw new HttpError(404, "not_found");
@@ -183,8 +243,8 @@ async function adminRevoke(request: Request, env: Env, keyId: string): Promise<R
   return json({ ok: true, id: row.id, key_prefix: row.key_prefix, revoked_at: revoked.revokedAt });
 }
 
-async function adminList(request: Request, env: Env, url: URL): Promise<Response> {
-  await requireAdmin(request, env);
+async function adminList(request: Request, env: Env, url: URL, alertCtx: AlertContext): Promise<Response> {
+  await requireAdmin(request, env, alertCtx);
   const usaUserId = url.searchParams.get("usa_user_id")?.trim() ?? "";
   if (!usaUserId || !/^[A-Za-z0-9_.:@|-]{1,128}$/.test(usaUserId)) {
     throw new HttpError(400, "invalid_usa_user_id");
@@ -226,8 +286,8 @@ async function adminList(request: Request, env: Env, url: URL): Promise<Response
   });
 }
 
-async function adminLedger(request: Request, env: Env, url: URL): Promise<Response> {
-  await requireAdmin(request, env);
+async function adminLedger(request: Request, env: Env, url: URL, alertCtx: AlertContext): Promise<Response> {
+  await requireAdmin(request, env, alertCtx);
   const status = normalizeLedgerStatus(url.searchParams.get("status"));
   const order = status === "pending_manual_refund" ? "ASC" : "DESC";
   const listed = await env.DB.prepare(
@@ -252,11 +312,16 @@ function stamp(response: Response, requestId: string): Response {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const requestId = requestIdOf();
+    const alertCtx: AlertContext = {
+      waitUntil: bindWaitUntil(ctx),
+      requestMeta: extractRequestMeta(request),
+      ctx,
+    };
     try {
-      const response = await route(request, env, url);
+      const response = await route(request, env, url, alertCtx);
       return stamp(response, requestId);
     } catch (error) {
       if (error instanceof HttpError) {
@@ -280,7 +345,7 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-async function route(request: Request, env: Env, url: URL): Promise<Response> {
+async function route(request: Request, env: Env, url: URL, alertCtx: AlertContext): Promise<Response> {
   const { pathname } = url;
   if (request.method === "GET" && pathname === "/") return htmlResponse(renderHome());
   if (request.method === "GET" && pathname === "/privacy") return htmlResponse(renderPrivacy());
@@ -294,23 +359,27 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
       },
     });
   }
-  if (pathname === "/mcp" || pathname === "/mcp/") return handleMcpRequest(request, env);
+  if (pathname === "/mcp" || pathname === "/mcp/") {
+    return handleMcpRequest(request, env, defaultDeps(), alertCtx.ctx);
+  }
   if (pathname === "/v1/refund") return json({ ok: false, error: "not_found" }, 404);
 
   if (pathname === "/v1/me" && request.method === "GET") {
-    return publicCall(request, env, { op: "me" }, pathname);
+    return publicCall(request, env, { op: "me" }, pathname, alertCtx);
   }
   if (pathname === "/v1/balance" && request.method === "GET") {
-    return publicCall(request, env, { op: "balance" }, pathname);
+    return publicCall(request, env, { op: "balance" }, pathname, alertCtx);
   }
   if (pathname === "/v1/charge" && request.method === "POST") {
     const call = chargeCall(await readJson(request), readIdempotencyKey(request));
-    return publicCall(request, env, call, pathname);
+    return publicCall(request, env, call, pathname, alertCtx);
   }
-  if (pathname === "/v1/admin/keys" && request.method === "POST") return adminMint(request, env);
-  if (pathname === "/v1/admin/keys" && request.method === "GET") return adminList(request, env, url);
+  if (pathname === "/v1/admin/keys" && request.method === "POST") return adminMint(request, env, alertCtx);
+  if (pathname === "/v1/admin/keys" && request.method === "GET") return adminList(request, env, url, alertCtx);
   const revoke = /^\/v1\/admin\/keys\/([^/]+)\/revoke$/.exec(pathname);
-  if (revoke && request.method === "POST") return adminRevoke(request, env, decodeURIComponent(revoke[1] ?? ""));
-  if (pathname === "/v1/admin/ledger" && request.method === "GET") return adminLedger(request, env, url);
+  if (revoke && request.method === "POST") {
+    return adminRevoke(request, env, decodeURIComponent(revoke[1] ?? ""), alertCtx);
+  }
+  if (pathname === "/v1/admin/ledger" && request.method === "GET") return adminLedger(request, env, url, alertCtx);
   return json({ ok: false, error: "not_found" }, 404);
 }

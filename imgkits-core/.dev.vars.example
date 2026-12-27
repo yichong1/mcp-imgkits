@@ -3,3 +3,8 @@
 # Do not put a frontend key, UPSTREAM_API_TOKEN, or any real secret in git.
 #
 # GATEWAY_SHARED_SECRET=replace-me
+# Optional Feishu security alert webhook & HMAC signing secret (`wrangler secret put`).
+# Leave unset (or set FEISHU_ALERT_ENABLED=0) to disable alerts with zero overhead.
+# FEISHU_SECURITY_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/replace-me
+# FEISHU_SECURITY_WEBHOOK_SECRET=replace-with-optional-feishu-sign-secret
+# FEISHU_ALERT_ENABLED=1

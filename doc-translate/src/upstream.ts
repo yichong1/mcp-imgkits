@@ -8,7 +8,7 @@ import {
   upstreamTimeoutMs,
 } from "./config";
 import type { Env } from "./env";
-import { errorMessage, UpstreamError } from "./errors";
+import { errorMessage, UpstreamError, withSecurityMeta } from "./errors";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -271,12 +271,16 @@ function translateHeaders(): Record<string, string> {
   };
 }
 
-async function readUpstreamJson(response: Response, label: string): Promise<unknown> {
+async function readUpstreamJson(response: Response, label: string, targetUrl?: string): Promise<unknown> {
   if (response.status >= 300 && response.status < 400) {
-    throw new UpstreamError(
-      `${label} returned a redirect (HTTP ${response.status}); redirects are not followed.`,
-      response.status,
+    throw withSecurityMeta(
+      new UpstreamError(
+        `${label} returned a redirect (HTTP ${response.status}); redirects are not followed.`,
+        response.status,
+        "upstream_redirect",
+      ),
       "upstream_redirect",
+      targetUrl,
     );
   }
 
@@ -328,7 +332,7 @@ async function postJson(
       "upstream_unreachable",
     );
   }
-  return readUpstreamJson(response, label);
+  return readUpstreamJson(response, label, url);
 }
 
 async function getJson(
@@ -352,7 +356,7 @@ async function getJson(
       "upstream_unreachable",
     );
   }
-  return readUpstreamJson(response, label);
+  return readUpstreamJson(response, label, url);
 }
 
 export async function mineruCreate(

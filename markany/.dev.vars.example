@@ -1,0 +1,12 @@
+# Copy to .dev.vars for local development. Never commit .dev.vars.
+UPSTREAM_API_TOKEN=replace-with-internal-server-bearer
+GATEWAY_SHARED_SECRET=replace-with-a-gateway-shared-secret
+
+# Optional server-held blind watermark key.
+# BLIND_WATERMARK_KEY=replace-me
+
+# Optional Feishu security alert webhook & HMAC signing secret (`wrangler secret put`).
+# Leave unset (or set FEISHU_ALERT_ENABLED=0) to disable alerts with zero overhead.
+# FEISHU_SECURITY_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/replace-me
+# FEISHU_SECURITY_WEBHOOK_SECRET=replace-with-optional-feishu-sign-secret
+# FEISHU_ALERT_ENABLED=1

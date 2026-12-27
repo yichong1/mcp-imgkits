@@ -4,6 +4,9 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 export class ToolError extends Error {
   readonly code: string;
   readonly details?: unknown;
+  securityReason?: string;
+  securitySample?: string;
+  originalCause?: unknown;
 
   constructor(message: string, code = "tool_error", details?: unknown) {
     super(message);
@@ -11,6 +14,16 @@ export class ToolError extends Error {
     this.code = code;
     this.details = details;
   }
+}
+
+export function withSecurityMeta<T extends ToolError>(
+  error: T,
+  securityReason: string,
+  securitySample?: string,
+): T {
+  error.securityReason = securityReason;
+  if (securitySample !== undefined) error.securitySample = securitySample;
+  return error;
 }
 
 export class ChargeError extends ToolError {
@@ -78,10 +91,12 @@ export function toolErrorResult(error: unknown): CallToolResult {
 /** Add charge metadata to an error raised after the charge already succeeded. */
 export function withChargeContext(error: unknown, chargeId: string): ToolError {
   const message = errorMessage(error);
-  return new ToolError(
+  const wrapped = new ToolError(
     `${message} The credit charge already succeeded (charge_id=${chargeId}); ` +
       "there is no automatic refund API. Contact support with this charge_id.",
     "tool_failed_after_charge",
     { charge_id: chargeId },
   );
+  wrapped.originalCause = error;
+  return wrapped;
 }

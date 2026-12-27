@@ -1,3 +1,5 @@
+import type { SecurityAlertEnv, SecurityRequestMeta, WaitUntilFn } from "./security-alert";
+
 /**
  * Bindings and vars this Worker expects.
  *
@@ -13,7 +15,7 @@
  * closed unless `X-Gateway-Shared-Secret` matches in constant time and
  * `X-Access-Channel` equals `mcp-gateway`.
  */
-export interface Env {
+export interface Env extends SecurityAlertEnv {
   UPSTREAM_API_TOKEN?: string;
   GATEWAY_SHARED_SECRET?: string;
   BLIND_WATERMARK_KEY?: string;
@@ -57,4 +59,8 @@ export interface ToolContext {
   chargeId?: string;
   /** Optional `X-Access-Channel` (e.g. `mcp-gateway`). */
   accessChannel?: string;
+  /** Optional Worker ExecutionContext.waitUntil hook for non-blocking security alerts. */
+  waitUntil?: WaitUntilFn;
+  /** Optional request metadata for security alert attribution. */
+  requestMeta?: SecurityRequestMeta;
 }

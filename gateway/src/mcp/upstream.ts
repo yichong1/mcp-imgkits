@@ -1,3 +1,4 @@
+import { reportSecurityAlert, type SecurityRequestMeta, type WaitUntilFn } from "../security-alert";
 import type { RuntimeDeps } from "./deps";
 import { AppError, isRecord, logEvent, sanitizeUpstreamMessage } from "./http";
 
@@ -28,6 +29,8 @@ export interface MountInput {
   env: Env;
   deps: RuntimeDeps;
   bearer?: string;
+  waitUntil?: WaitUntilFn;
+  requestMeta?: SecurityRequestMeta;
 }
 
 export interface UpstreamContext {
@@ -35,6 +38,8 @@ export interface UpstreamContext {
   env: Env;
   deps: RuntimeDeps;
   bearer?: string;
+  waitUntil?: WaitUntilFn;
+  requestMeta?: SecurityRequestMeta;
 }
 
 export interface UpstreamCallOptions extends UpstreamContext {
@@ -304,6 +309,16 @@ export async function callMountedTool(
         upstream: label,
         tool: name,
         job_id: options.jobId,
+      });
+      reportSecurityAlert(options.env, options.waitUntil, {
+        workerName: "mcp-credit-gateway",
+        severity: "P1",
+        reasonCode: "gateway_misconfigured",
+        scope: "config",
+        route: options.requestMeta?.path || "/mcp",
+        tool: name,
+        detail: `${label} upstream GATEWAY_SHARED_SECRET missing`,
+        requestMeta: options.requestMeta,
       });
       return upstreamErrorResult(
         `${label} upstream gateway authentication is not configured.`,

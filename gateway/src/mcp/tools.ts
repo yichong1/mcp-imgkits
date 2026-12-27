@@ -2,6 +2,7 @@ import { chargeCost, type ChargeFn } from "./charge";
 import { createMineruTask, waitForMineruResult } from "./mineru";
 import { AppError, isRecord, logEvent } from "./http";
 import type { RuntimeDeps } from "./deps";
+import type { SecurityRequestMeta, WaitUntilFn } from "../security-alert";
 import { collectFileResults, convertFileOutput, extractOcrBlocks, extractTables } from "./result";
 import { MAX_FILES, MAX_FILE_BYTES, preflightFileUrls, validateFileUrls } from "./urls";
 
@@ -128,6 +129,8 @@ export interface ToolContext {
   bearer: string;
   deps: RuntimeDeps;
   charge: ChargeFn;
+  waitUntil?: WaitUntilFn;
+  requestMeta?: SecurityRequestMeta;
 }
 
 export interface ToolCallResult {

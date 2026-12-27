@@ -43,9 +43,9 @@ describe("assertPublicUrl", () => {
     }
   });
 
-  it("rejects a decimal IPv4 host that the URL parser canonicalizes", () => {
-    // WHATWG URL turns http://2130706433/ into 127.0.0.1 before our extra numeric-host check.
-    expect(() => assertPublicUrl("http://2130706433/a.png", "source_url")).toThrow(/private or reserved/);
+  it("rejects malformed/non-canonical numeric IPv4 hosts before URL canonicalization", () => {
+    expect(() => assertPublicUrl("http://2130706433/a.png", "source_url")).toThrow(/numeric host literal/i);
+    expect(() => assertPublicUrl("https://0x08080808/a.png", "source_url")).toThrow(/numeric host literal/i);
   });
 
   it("rejects wildcard loopback DNS, CGNAT, ECS metadata, non-default ports, IPv6-mapped, and parser tricks", () => {

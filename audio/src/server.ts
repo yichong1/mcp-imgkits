@@ -15,7 +15,8 @@ import {
   costFor,
 } from "./config";
 import type { ToolContext } from "./env";
-import { toolErrorResult, toolJsonResult } from "./errors";
+import { ToolError, toolErrorResult, toolJsonResult } from "./errors";
+import { reportSecurityAlert } from "./security-alert";
 import { cloneVoiceTts, cloneVoiceTtsInputSchema } from "./tools/clone-voice-tts";
 import { generateSubtitles, generateSubtitlesInputSchema } from "./tools/generate-subtitles";
 import { separateStems, separateStemsInputSchema } from "./tools/separate-stems";
@@ -25,6 +26,39 @@ import { transcribeAudio, transcribeAudioInputSchema } from "./tools/transcribe-
 
 function costLabel(cost: number): string {
   return cost === 0 ? "free" : `${cost} credit${cost === 1 ? "" : "s"}`;
+}
+
+function handleToolError(ctx: ToolContext, tool: string, error: unknown) {
+  let root: unknown = error;
+  while (root instanceof ToolError && root.originalCause instanceof ToolError) {
+    root = root.originalCause;
+  }
+  if (root instanceof ToolError) {
+    if (root.code === "blocked_url" || (root.code === "invalid_url" && root.securityReason)) {
+      reportSecurityAlert(ctx.env, ctx.waitUntil, {
+        workerName: SERVICE_NAME,
+        severity: "P1",
+        reasonCode: root.securityReason ?? root.code,
+        route: ctx.requestMeta?.path || "/mcp",
+        tool,
+        detail: root.message,
+        sample: root.securitySample,
+        requestMeta: ctx.requestMeta,
+      });
+    } else if (root.code === "upstream_redirect") {
+      reportSecurityAlert(ctx.env, ctx.waitUntil, {
+        workerName: SERVICE_NAME,
+        severity: "P2",
+        reasonCode: root.securityReason ?? "upstream_redirect",
+        route: ctx.requestMeta?.path || "/mcp",
+        tool,
+        detail: root.message,
+        sample: root.securitySample,
+        requestMeta: ctx.requestMeta,
+      });
+    }
+  }
+  return toolErrorResult(error);
 }
 
 export function createAudioServer(ctx: ToolContext): McpServer {
@@ -54,7 +88,7 @@ export function createAudioServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await textToSoundEffect(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "text_to_sound_effect", error);
       }
     },
   );
@@ -83,7 +117,7 @@ export function createAudioServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await separateStems(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "separate_stems", error);
       }
     },
   );
@@ -110,7 +144,7 @@ export function createAudioServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await transcribeAudio(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "transcribe_audio", error);
       }
     },
   );
@@ -136,7 +170,7 @@ export function createAudioServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await generateSubtitles(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "generate_subtitles", error);
       }
     },
   );
@@ -163,7 +197,7 @@ export function createAudioServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await textToSpeech(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "text_to_speech", error);
       }
     },
   );
@@ -191,7 +225,7 @@ export function createAudioServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await cloneVoiceTts(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "clone_voice_tts", error);
       }
     },
   );

@@ -1,3 +1,4 @@
+import { reportSecurityAlert } from "../security-alert";
 import { AppError, isRecord, logEvent, sanitizeUpstreamMessage } from "./http";
 import {
   MARKANY_LABEL,
@@ -239,6 +240,18 @@ async function handleToolCall(params: unknown, context: ToolContext): Promise<Re
     };
   } catch (error) {
     if (error instanceof AppError) {
+      if (error.securityReason) {
+        reportSecurityAlert(context.env, context.waitUntil, {
+          workerName: "mcp-credit-gateway",
+          severity: "P1",
+          reasonCode: error.securityReason,
+          route: context.requestMeta?.path || "/mcp",
+          tool: name,
+          detail: error.message,
+          sample: error.securitySample,
+          requestMeta: context.requestMeta,
+        });
+      }
       const charged = error.charged;
       const suffix = charged
         ? " The call was charged before the upstream job; no automatic refund is issued."
@@ -300,6 +313,16 @@ async function handleMountedToolCall(
       upstream: route.label,
       tool: name,
       job_id: jobId,
+    });
+    reportSecurityAlert(context.env, context.waitUntil, {
+      workerName: "mcp-credit-gateway",
+      severity: "P1",
+      reasonCode: "gateway_misconfigured",
+      scope: "config",
+      route: context.requestMeta?.path || "/mcp",
+      tool: name,
+      detail: `${route.label} upstream GATEWAY_SHARED_SECRET missing`,
+      requestMeta: context.requestMeta,
     });
     return {
       content: [
@@ -371,6 +394,8 @@ async function handleMountedToolCall(
     env: context.env,
     deps: context.deps,
     bearer: context.bearer,
+    waitUntil: context.waitUntil,
+    requestMeta: context.requestMeta,
     jobId,
     chargeId: charge.chargeId,
     balanceAfter: charge.balanceAfter,

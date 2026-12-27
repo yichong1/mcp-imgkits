@@ -55,6 +55,8 @@ function contextOf(input: MountInput): UpstreamContext {
     env: input.env,
     deps: input.deps,
     bearer: input.bearer,
+    waitUntil: input.waitUntil,
+    requestMeta: input.requestMeta,
   };
 }
 

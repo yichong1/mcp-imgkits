@@ -145,7 +145,9 @@ export async function pdfToMarkdownThenTranslate(
       create = await mineruCreate(ctx.env, [pdfUrl], FROM_APP);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      throw new UpstreamError(`MinerU create failed: ${message}`, undefined, "mineru_failed");
+      const wrapped = new UpstreamError(`MinerU create failed: ${message}`, undefined, "mineru_failed");
+      wrapped.originalCause = error;
+      throw wrapped;
     }
 
     const poll = await pollJob(
@@ -197,9 +199,11 @@ export async function pdfToMarkdownThenTranslate(
       translated = one ?? "";
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      throw new UpstreamError(`Translate failed: ${message}`, undefined, "translate_failed", {
+      const wrapped = new UpstreamError(`Translate failed: ${message}`, undefined, "translate_failed", {
         task_id: create.taskId,
       });
+      wrapped.originalCause = error;
+      throw wrapped;
     }
 
     const { text: translatedMarkdown } = truncateMarkdown(translated);

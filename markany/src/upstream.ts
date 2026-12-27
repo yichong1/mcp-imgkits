@@ -1,6 +1,6 @@
 import { aiBaseUrl, jobPollIntervalMs, upstreamTimeoutMs } from "./config";
 import type { Env } from "./env";
-import { errorMessage, mapUpstreamHttpStatus, redactSecrets, UpstreamError } from "./errors";
+import { errorMessage, mapUpstreamHttpStatus, redactSecrets, UpstreamError, withSecurityMeta } from "./errors";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -231,12 +231,16 @@ function upstreamHeaders(env: Env): Record<string, string> {
   };
 }
 
-async function readUpstreamJson(response: Response, secrets: string[]): Promise<unknown> {
+async function readUpstreamJson(response: Response, secrets: string[], targetPath?: string): Promise<unknown> {
   if (response.status >= 300 && response.status < 400) {
-    throw new UpstreamError(
-      `Watermark upstream returned a redirect (HTTP ${response.status}); redirects are not followed.`,
-      response.status,
+    throw withSecurityMeta(
+      new UpstreamError(
+        `Watermark upstream returned a redirect (HTTP ${response.status}); redirects are not followed.`,
+        response.status,
+        "upstream_redirect",
+      ),
       "upstream_redirect",
+      targetPath,
     );
   }
 
@@ -289,7 +293,7 @@ export async function postUpstream(env: Env, baseUrl: string, path: string, body
       "upstream_unreachable",
     );
   }
-  return readUpstreamJson(response, [requireUpstreamToken(env)]);
+  return readUpstreamJson(response, [requireUpstreamToken(env)], path);
 }
 
 export async function getUpstream(env: Env, baseUrl: string, path: string): Promise<unknown> {
@@ -309,7 +313,7 @@ export async function getUpstream(env: Env, baseUrl: string, path: string): Prom
       "upstream_unreachable",
     );
   }
-  return readUpstreamJson(response, [requireUpstreamToken(env)]);
+  return readUpstreamJson(response, [requireUpstreamToken(env)], path);
 }
 
 /** POST to the single configured AI base URL. */

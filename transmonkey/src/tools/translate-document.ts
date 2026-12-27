@@ -33,7 +33,7 @@ import {
 export const translateDocumentInputSchema = z.object({
   doc_url: z
     .string()
-    .url()
+    .min(1)
     .max(2048)
     .optional()
     .describe(

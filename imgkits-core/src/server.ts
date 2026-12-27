@@ -9,7 +9,8 @@ import {
   costFor,
 } from "./config";
 import type { ToolContext } from "./env";
-import { toolErrorResult, toolJsonResult } from "./errors";
+import { ToolError, toolErrorResult, toolJsonResult } from "./errors";
+import { reportSecurityAlert } from "./security-alert";
 import { cartoonize, cartoonizeInputSchema } from "./tools/cartoonize";
 import { colorizePhoto, colorizePhotoInputSchema } from "./tools/colorize-photo";
 import { compressImage, compressImageInputSchema } from "./tools/compress-image";
@@ -24,6 +25,39 @@ function costLabel(cost: number): string {
 
 function mb(bytes: number): string {
   return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`;
+}
+
+function handleToolError(ctx: ToolContext, tool: string, error: unknown) {
+  let root: unknown = error;
+  while (root instanceof ToolError && root.originalCause instanceof ToolError) {
+    root = root.originalCause;
+  }
+  if (root instanceof ToolError) {
+    if (root.code === "blocked_url" || (root.code === "invalid_url" && root.securityReason)) {
+      reportSecurityAlert(ctx.env, ctx.waitUntil, {
+        workerName: SERVICE_NAME,
+        severity: "P1",
+        reasonCode: root.securityReason ?? root.code,
+        route: ctx.requestMeta?.path || "/mcp",
+        tool,
+        detail: root.message,
+        sample: root.securitySample,
+        requestMeta: ctx.requestMeta,
+      });
+    } else if (root.code === "image_redirect" || root.code === "upstream_redirect") {
+      reportSecurityAlert(ctx.env, ctx.waitUntil, {
+        workerName: SERVICE_NAME,
+        severity: "P2",
+        reasonCode: root.securityReason ?? root.code,
+        route: ctx.requestMeta?.path || "/mcp",
+        tool,
+        detail: root.message,
+        sample: root.securitySample,
+        requestMeta: ctx.requestMeta,
+      });
+    }
+  }
+  return toolErrorResult(error);
 }
 
 /**
@@ -57,7 +91,7 @@ export function createImgkitsCoreServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await colorizePhoto(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "colorize_photo", error);
       }
     },
   );
@@ -78,7 +112,7 @@ export function createImgkitsCoreServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await upscaleImage(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "upscale_image", error);
       }
     },
   );
@@ -98,7 +132,7 @@ export function createImgkitsCoreServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await removeBackground(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "remove_background", error);
       }
     },
   );
@@ -118,7 +152,7 @@ export function createImgkitsCoreServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await cartoonize(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "cartoonize", error);
       }
     },
   );
@@ -138,7 +172,7 @@ export function createImgkitsCoreServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await extendImage(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "extend_image", error);
       }
     },
   );
@@ -157,7 +191,7 @@ export function createImgkitsCoreServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await resizeImage(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "resize_image", error);
       }
     },
   );
@@ -180,7 +214,7 @@ export function createImgkitsCoreServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await compressImage(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "compress_image", error);
       }
     },
   );

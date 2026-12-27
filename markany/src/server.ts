@@ -16,7 +16,8 @@ import {
   costFor,
 } from "./config";
 import type { ToolContext } from "./env";
-import { toolErrorResult, toolJsonResult } from "./errors";
+import { ToolError, toolErrorResult, toolJsonResult } from "./errors";
+import { reportSecurityAlert } from "./security-alert";
 import { addWatermark, addWatermarkInputSchema } from "./tools/add-watermark";
 import { decodeBlindWatermark, decodeBlindWatermarkInputSchema } from "./tools/decode-blind-watermark";
 import { embedBlindWatermark, embedBlindWatermarkInputSchema } from "./tools/embed-blind-watermark";
@@ -28,6 +29,39 @@ function costLabel(cost: number): string {
 
 function mb(bytes: number): number {
   return Math.round(bytes / (1024 * 1024));
+}
+
+function handleToolError(ctx: ToolContext, tool: string, error: unknown) {
+  let root: unknown = error;
+  while (root instanceof ToolError && root.originalCause instanceof ToolError) {
+    root = root.originalCause;
+  }
+  if (root instanceof ToolError) {
+    if (root.code === "blocked_url" || (root.code === "invalid_url" && root.securityReason)) {
+      reportSecurityAlert(ctx.env, ctx.waitUntil, {
+        workerName: SERVICE_NAME,
+        severity: "P1",
+        reasonCode: root.securityReason ?? root.code,
+        route: ctx.requestMeta?.path || "/mcp",
+        tool,
+        detail: root.message,
+        sample: root.securitySample,
+        requestMeta: ctx.requestMeta,
+      });
+    } else if (root.code === "upstream_redirect" || root.code === "rate_limited") {
+      reportSecurityAlert(ctx.env, ctx.waitUntil, {
+        workerName: SERVICE_NAME,
+        severity: "P2",
+        reasonCode: root.securityReason ?? root.code,
+        route: ctx.requestMeta?.path || "/mcp",
+        tool,
+        detail: root.message,
+        sample: root.securitySample,
+        requestMeta: ctx.requestMeta,
+      });
+    }
+  }
+  return toolErrorResult(error);
 }
 
 export function createMarkAnyServer(ctx: ToolContext): McpServer {
@@ -64,7 +98,7 @@ export function createMarkAnyServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await addWatermark(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "add_watermark", error);
       }
     },
   );
@@ -97,7 +131,7 @@ export function createMarkAnyServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await removeWatermark(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "remove_watermark", error);
       }
     },
   );
@@ -124,7 +158,7 @@ export function createMarkAnyServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await embedBlindWatermark(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "embed_blind_watermark", error);
       }
     },
   );
@@ -151,7 +185,7 @@ export function createMarkAnyServer(ctx: ToolContext): McpServer {
       try {
         return toolJsonResult(await decodeBlindWatermark(ctx, args));
       } catch (error) {
-        return toolErrorResult(error);
+        return handleToolError(ctx, "decode_blind_watermark", error);
       }
     },
   );

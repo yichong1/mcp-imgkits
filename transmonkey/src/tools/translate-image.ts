@@ -37,7 +37,7 @@ const IMAGE_FONTS = [
 
 export const translateImageInputSchema = z.object({
   image_urls: z
-    .array(z.string().url().max(2048))
+    .array(z.string().min(1).max(2048))
     .min(1)
     .max(MAX_IMAGE_URLS)
     .optional()

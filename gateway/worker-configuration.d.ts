@@ -21,6 +21,16 @@ interface __BaseEnv_Env {
 	MARKANY_MCP?: Fetcher;
 	/** Required shared secret forwarded to mounted upstream MCP servers. */
 	GATEWAY_SHARED_SECRET: string;
+	/** Optional Feishu security alert webhook URL (secret_text; unset disables alerts). */
+	FEISHU_SECURITY_WEBHOOK_URL?: string;
+	/** Optional fallback alias for FEISHU_SECURITY_WEBHOOK_URL. */
+	FEISHU_ALERT_WEBHOOK?: string;
+	/** Optional Feishu webhook HMAC-SHA256 signing secret (secret_text). */
+	FEISHU_SECURITY_WEBHOOK_SECRET?: string;
+	/** Optional fallback alias for FEISHU_SECURITY_WEBHOOK_SECRET. */
+	FEISHU_ALERT_SECRET?: string;
+	/** Optional toggle ("0"/"false"/"off"/"disabled"/"none" disables alerts; enabled by default). */
+	FEISHU_ALERT_ENABLED?: string;
 	TICKET_ENCRYPTION_KEY: string;
 	ADMIN_TOKEN: string;
 	MINERU_S2S_BEARER: string;
