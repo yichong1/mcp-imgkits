@@ -370,6 +370,17 @@ describe("mcp-markany Feishu security alerts (7 core scenarios)", () => {
     expect(raw).not.toContain("markany_hook_token_123");
     expect(raw).not.toContain("\r\n**injected**");
     expect(sanitizeSample("https://a.test/" + "z".repeat(500), 200).length).toBeLessThanOrEqual(200);
+    const extraSanitized = sanitizeSample(
+      "https://user:p@ss@169.254.169.254/a?X-Amz-Signature=sig1&OSSAccessKeyId=oss1&q-signature=q1&policy=pol1#access_token=frag1 Authorization: Basic dXNlcjpwYXNz",
+      300,
+    );
+    expect(extraSanitized).not.toContain("p@ss");
+    expect(extraSanitized).not.toContain("sig1");
+    expect(extraSanitized).not.toContain("oss1");
+    expect(extraSanitized).not.toContain("q1");
+    expect(extraSanitized).not.toContain("pol1");
+    expect(extraSanitized).not.toContain("frag1");
+    expect(extraSanitized).not.toContain("dXNlcjpwYXNz");
   });
 
   it("4. enforces 60s dedupe, 50-hit flush, config-key IP folding, and 30/min global cap", async () => {
@@ -481,6 +492,8 @@ describe("mcp-markany Feishu security alerts (7 core scenarios)", () => {
       { FEISHU_SECURITY_WEBHOOK_URL: "off" },
       { FEISHU_SECURITY_WEBHOOK_URL: FEISHU_HOOK, FEISHU_ALERT_ENABLED: "0" },
       { FEISHU_SECURITY_WEBHOOK_URL: "https://evil.example.com/hook/123" },
+      { FEISHU_SECURITY_WEBHOOK_URL: "https://open.feishu.cn:8443/open-apis/bot/v2/hook/123" },
+      { FEISHU_SECURITY_WEBHOOK_URL: "https://open.feishu.cn/other/path" },
     ]) {
       const ctx = createMockCtx();
       await worker.fetch(

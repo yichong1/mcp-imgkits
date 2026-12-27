@@ -1,7 +1,7 @@
 import { env as bindings, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import type { ChargeRequest, ChargeResult } from "../src/mcp/charge";
+import { chargeCredits, type ChargeRequest, type ChargeResult } from "../src/mcp/charge";
 import type { RuntimeDeps } from "../src/mcp/deps";
 import { AppError } from "../src/mcp/http";
 import { handleMcpBody } from "../src/mcp/mcp";
@@ -421,6 +421,30 @@ describe("gateway Feishu security alerts (7 core scenarios)", () => {
     expect(sanitized).not.toContain("secret999");
     expect(sanitized).not.toMatch(/[\r\n]/);
     expect(sanitizeSample("https://evil.test/" + "z".repeat(500), 200).length).toBeLessThanOrEqual(200);
+
+    // Cloud presigned URL params, #fragment secrets, malformed multi-@/backslash userinfo, Authorization: Basic
+    const presigned = sanitizeSample(
+      "https://bucket.s3.amazonaws.com/f.pdf?X-Amz-Signature=amzsig123&X-Amz-Credential=AKIASECRET&X-Amz-Security-Token=amztok456&OSSAccessKeyId=LTAISECRET&q-signature=qsig789&policy=eyJwb2xpY3kifQ==#access_token=fragtok999&secret=fragsec888",
+      400,
+    );
+    expect(presigned).not.toContain("amzsig123");
+    expect(presigned).not.toContain("AKIASECRET");
+    expect(presigned).not.toContain("amztok456");
+    expect(presigned).not.toContain("LTAISECRET");
+    expect(presigned).not.toContain("qsig789");
+    expect(presigned).not.toContain("eyJwb2xpY3kifQ==");
+    expect(presigned).not.toContain("fragtok999");
+    expect(presigned).not.toContain("fragsec888");
+
+    const malformedUserinfo = sanitizeSample(
+      "https://user:p@ssSecret@169.254.169.254/a https://admin:bsPass99\\@127.0.0.1/b Authorization: Basic dXNlcjpwYXNz Basic c2VjcmV0OnB3ZA==",
+      300,
+    );
+    expect(malformedUserinfo).not.toContain("p@ssSecret");
+    expect(malformedUserinfo).not.toContain("ssSecret");
+    expect(malformedUserinfo).not.toContain("bsPass99");
+    expect(malformedUserinfo).not.toContain("dXNlcjpwYXNz");
+    expect(malformedUserinfo).not.toContain("c2VjcmV0OnB3ZA==");
   });
 
   it("4. enforces 60s dedupe, 50-hit early flush, config-key IP aggregation, and 30/min global token bucket", async () => {
@@ -533,6 +557,64 @@ describe("gateway Feishu security alerts (7 core scenarios)", () => {
     });
     await ctxBurst.flush();
     expect(burst.calls).toHaveLength(31);
+
+    // Flush + global bucket exhaustion off-by-1 regression check:
+    // Key A sends 1st hit (29 tokens left), suppresses 49 hits, then 29 other keys drain bucket to 0.
+    // 50th suppressed hit on Key A tries to flush while bucket=0 -> must record exactly 50 (not 51).
+    resetSecurityAlertStateForTest();
+    now = 1_900_000_000_000;
+    configureSecurityAlertForTest({ now: () => now });
+    const offByOne = makeFeishuCapture();
+    const ctxOff = createMockCtx();
+    reportSecurityAlert(envWithHook, ctxOff.waitUntil, {
+      workerName: "mcp-credit-gateway",
+      severity: "P1",
+      reasonCode: "blocked_file_url",
+      route: "/mcp",
+      requestMeta: { ip: "198.51.100.200" },
+    });
+    for (let i = 0; i < 49; i += 1) {
+      reportSecurityAlert(envWithHook, ctxOff.waitUntil, {
+        workerName: "mcp-credit-gateway",
+        severity: "P1",
+        reasonCode: "blocked_file_url",
+        route: "/mcp",
+        requestMeta: { ip: "198.51.100.200" },
+      });
+    }
+    for (let i = 0; i < 29; i += 1) {
+      reportSecurityAlert(envWithHook, ctxOff.waitUntil, {
+        workerName: "mcp-credit-gateway",
+        severity: "P1",
+        reasonCode: "invalid_admin_token",
+        route: "/v1/admin/keys",
+        requestMeta: { ip: `198.51.100.${i + 1}` },
+      });
+    }
+    // Bucket now at 0. 50th suppressed hit attempts flush and is dropped by global cap.
+    const flushedWhileEmpty = reportSecurityAlert(envWithHook, ctxOff.waitUntil, {
+      workerName: "mcp-credit-gateway",
+      severity: "P1",
+      reasonCode: "blocked_file_url",
+      route: "/mcp",
+      requestMeta: { ip: "198.51.100.200" },
+    });
+    expect(flushedWhileEmpty).toBe(false);
+    await ctxOff.flush();
+    expect(offByOne.calls).toHaveLength(30);
+
+    // Advance past 60s window so bucket refills; next hit carries exact suppressed count 50 (not 51).
+    now += 61_000;
+    reportSecurityAlert(envWithHook, ctxOff.waitUntil, {
+      workerName: "mcp-credit-gateway",
+      severity: "P1",
+      reasonCode: "blocked_file_url",
+      route: "/mcp",
+      requestMeta: { ip: "198.51.100.200" },
+    });
+    await ctxOff.flush();
+    expect(offByOne.calls).toHaveLength(31);
+    expect(offByOne.calls[30]!.rawBody).toContain("已折叠 50 次重复拦截");
   });
 
   it("5. fails open on Feishu 500, business code!=0, network error, and timeout with zero console.error", async () => {
@@ -602,6 +684,10 @@ describe("gateway Feishu security alerts (7 core scenarios)", () => {
       { FEISHU_SECURITY_WEBHOOK_URL: FEISHU_HOOK, FEISHU_ALERT_ENABLED: "false" },
       { FEISHU_SECURITY_WEBHOOK_URL: "https://evil.example.com/hook/123" },
       { FEISHU_SECURITY_WEBHOOK_URL: "http://open.feishu.cn/open-apis/bot/v2/hook/123" },
+      { FEISHU_SECURITY_WEBHOOK_URL: "https://open.feishu.cn:8443/open-apis/bot/v2/hook/123" },
+      { FEISHU_SECURITY_WEBHOOK_URL: "https://open.feishu.cn/other/path/123" },
+      { FEISHU_SECURITY_WEBHOOK_URL: "https://open.feishu.cn/open-apis/bot/v2/hook/" },
+      { FEISHU_SECURITY_WEBHOOK_URL: "off", FEISHU_ALERT_WEBHOOK: FEISHU_HOOK },
     ];
 
     for (const envPatch of disabledEnvs) {
@@ -617,6 +703,88 @@ describe("gateway Feishu security alerts (7 core scenarios)", () => {
       await ctx.flush();
     }
     expect(calls).toHaveLength(0);
+
+    // Empty-string primary env vars safely fall back to FEISHU_ALERT_WEBHOOK / FEISHU_ALERT_SECRET,
+    // and default port :443 on open.larksuite.com with valid hook path is accepted.
+    resetSecurityAlertStateForTest();
+    const fallbackCap = makeFeishuCapture();
+    const ctxFallback = createMockCtx();
+    const larkHook = "https://open.larksuite.com:443/open-apis/bot/v2/hook/lark_token_ok";
+    const sent = reportSecurityAlert(
+      {
+        FEISHU_SECURITY_WEBHOOK_URL: "   ",
+        FEISHU_ALERT_WEBHOOK: larkHook,
+        FEISHU_SECURITY_WEBHOOK_SECRET: "",
+        FEISHU_ALERT_SECRET: FEISHU_SECRET,
+      },
+      ctxFallback.waitUntil,
+      {
+        workerName: "mcp-credit-gateway",
+        severity: "P1",
+        reasonCode: "invalid_admin_token",
+        route: "/v1/admin/keys",
+        requestMeta: { ip: "198.51.100.222" },
+      },
+    );
+    expect(sent).toBe(true);
+    await ctxFallback.flush();
+    expect(fallbackCap.calls).toHaveLength(1);
+    expect(fallbackCap.calls[0]!.url).toBe("https://open.larksuite.com/open-apis/bot/v2/hook/lark_token_ok");
+    expect(typeof fallbackCap.calls[0]!.body.sign).toBe("string");
+  });
+
+  it("8. forwards /mcp requestMeta through chargeCredits to UserLock.handle", async () => {
+    const mintRes = await worker.fetch(
+      new Request("https://gateway.test/v1/admin/keys", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-admin-token": baseEnv.ADMIN_TOKEN,
+        },
+        body: JSON.stringify({
+          usa_user_id: "user_mcp_meta_check",
+          from_app: "imgkit",
+          ticket: "ticket_mcp_meta_12345678",
+          email_masked: null,
+        }),
+      }),
+      baseEnv,
+      createMockCtx().ctx,
+    );
+    expect(mintRes.status).toBe(200);
+    const { key } = (await mintRes.json()) as { id: string; key: string };
+
+    const handleMock = vi.fn(async () => ({
+      status: 200,
+      body: { ok: true, charged: 1, balance_after: 9, charge_id: "ch_mcp_meta" },
+    }));
+    const envWithMockLock = {
+      ...baseEnv,
+      USER_LOCK: {
+        getByName: () => ({ handle: handleMock }),
+      },
+    } as unknown as Env;
+
+    const meta = {
+      ip: "198.51.100.88",
+      country: "US",
+      colo: "SJC",
+      rayId: "ray-mcp-meta-1",
+      method: "POST",
+      path: "/mcp",
+      ua: "McpClient/1.0",
+    };
+
+    const result = await chargeCredits(envWithMockLock, {
+      bearer: key,
+      cost: 1,
+      tool: "convert_to_markdown",
+      ref: "job_mcp_meta_1",
+      requestMeta: meta,
+    });
+    expect(result.chargeId).toBe("ch_mcp_meta");
+    expect(handleMock).toHaveBeenCalledTimes(1);
+    expect((handleMock.mock.calls[0] as unknown[])[2]).toEqual(meta);
   });
 
   it("7. sends zero Feishu alerts on normal requests and non-security business errors (noise suppression)", async () => {

@@ -268,6 +268,29 @@ describe("mcp-imgkits-core Feishu security alerts (7 core scenarios)", () => {
     expect(redirectRouter.feishuCalls).toHaveLength(1);
     expect(redirectRouter.feishuCalls[0]!.rawBody).toContain("image_redirect");
     expect((redirectRouter.feishuCalls[0]!.body.card as any).header.template).toBe("orange");
+
+    // P2 alert on compress_image fallback encodeWithCfImage (no IMAGES binding) hitting 3xx
+    resetSecurityAlertStateForTest();
+    const cfRedirectRouter = setupFetchRouter({
+      upstreamResponder: () => new Response(null, { status: 302, headers: { location: "http://169.254.169.254/" } }),
+    });
+    const ctxCfRedirect = createMockCtx();
+    const cfRedirectRes = await worker.fetch(
+      mcpRequest(
+        "tools/call",
+        { name: "compress_image", arguments: { source_url: "https://cdn.example.net/cf-redirect.jpg" } },
+        gatewayHeaders(),
+      ),
+      alertEnv({ IMAGES: undefined }),
+      ctxCfRedirect.ctx,
+    );
+    expect(cfRedirectRes.status).toBe(200);
+    expect(await cfRedirectRes.text()).toContain("tool_failed_after_charge");
+    await ctxCfRedirect.flush();
+    expect(cfRedirectRouter.feishuCalls).toHaveLength(1);
+    expect(cfRedirectRouter.feishuCalls[0]!.rawBody).toContain("image_redirect");
+    expect(cfRedirectRouter.feishuCalls[0]!.rawBody).toContain("cf-redirect.jpg");
+    expect((cfRedirectRouter.feishuCalls[0]!.body.card as any).header.template).toBe("orange");
   });
 
   it("2. signs payload with HMAC-SHA256 when secret is configured and omits sign when unset", async () => {
@@ -321,6 +344,17 @@ describe("mcp-imgkits-core Feishu security alerts (7 core scenarios)", () => {
     expect(raw).not.toContain("imgkitscore_hook_token_123");
     expect(raw).not.toContain("\r\n**injected**");
     expect(sanitizeSample("https://a.test/" + "z".repeat(500), 200).length).toBeLessThanOrEqual(200);
+    const extraSanitized = sanitizeSample(
+      "https://user:p@ss@169.254.169.254/a?X-Amz-Signature=sig1&OSSAccessKeyId=oss1&q-signature=q1&policy=pol1#access_token=frag1 Authorization: Basic dXNlcjpwYXNz",
+      300,
+    );
+    expect(extraSanitized).not.toContain("p@ss");
+    expect(extraSanitized).not.toContain("sig1");
+    expect(extraSanitized).not.toContain("oss1");
+    expect(extraSanitized).not.toContain("q1");
+    expect(extraSanitized).not.toContain("pol1");
+    expect(extraSanitized).not.toContain("frag1");
+    expect(extraSanitized).not.toContain("dXNlcjpwYXNz");
   });
 
   it("4. enforces 60s dedupe, 50-hit flush, config-key IP folding, and 30/min global cap", async () => {
@@ -432,6 +466,8 @@ describe("mcp-imgkits-core Feishu security alerts (7 core scenarios)", () => {
       { FEISHU_SECURITY_WEBHOOK_URL: "off" },
       { FEISHU_SECURITY_WEBHOOK_URL: FEISHU_HOOK, FEISHU_ALERT_ENABLED: "0" },
       { FEISHU_SECURITY_WEBHOOK_URL: "https://evil.example.com/hook/123" },
+      { FEISHU_SECURITY_WEBHOOK_URL: "https://open.feishu.cn:8443/open-apis/bot/v2/hook/123" },
+      { FEISHU_SECURITY_WEBHOOK_URL: "https://open.feishu.cn/other/path" },
     ]) {
       const ctx = createMockCtx();
       await worker.fetch(

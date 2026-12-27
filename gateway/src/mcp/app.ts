@@ -47,14 +47,15 @@ export async function handleMcpRequest(
     throw error;
   }
 
+  const requestMeta = extractRequestMeta(request);
   try {
     const response = await handleMcpBody(body, {
       env,
       bearer: token ?? "",
       deps,
-      charge: (input) => chargeCredits(env, { bearer: token ?? "", ...input }),
+      charge: (input) => chargeCredits(env, { bearer: token ?? "", requestMeta, ...input }),
       waitUntil: bindWaitUntil(ctx),
-      requestMeta: extractRequestMeta(request),
+      requestMeta,
     });
     const headers = corsHeaders(request);
     if (response.status === 401) headers.set("www-authenticate", "Bearer");

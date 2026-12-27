@@ -223,7 +223,11 @@ async function encodeWithCfImage(
 
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel();
-    throw new ToolError("Cloudflare image resize returned a redirect.", "compress_unavailable");
+    throw withSecurityMeta(
+      new ToolError("Cloudflare image resize returned a redirect.", "compress_unavailable"),
+      "image_redirect",
+      sourceUrl,
+    );
   }
   if (!response.ok) {
     await response.body?.cancel();

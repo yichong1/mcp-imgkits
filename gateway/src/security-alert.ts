@@ -59,12 +59,13 @@ const CONFIG_REASON_CODES = new Set([
 ]);
 
 const ALLOWED_WEBHOOK_HOSTS = new Set(["open.feishu.cn", "open.larksuite.com"]);
+const ALLOWED_WEBHOOK_PATH_RE = /^\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9_-]+\/?$/;
 
 const SENSITIVE_QUERY_RE =
-  /([?&;\s])(token|access_token|id_token|refresh_token|key|api_key|apikey|secret|sig|signature|auth|authorization|password|passwd|pwd|ticket|cookie|session|session_id|x-admin-token|x-gateway-shared-secret|x-rapidapi-proxy-secret)=([^&#\s\r\n]+)/gi;
+  /([?&;#\s])(token|access_token|id_token|refresh_token|security_token|security-token|session_token|sessiontoken|key|api_key|apikey|secret|sig|sign|signature|policy|credential|auth|authorization|password|passwd|pwd|ticket|cookie|session|session_id|ossaccesskeyid|awsaccesskeyid|q-signature|q-ak|q-sign-time|q-key-time|x-amz-[a-z0-9_-]+|x-oss-[a-z0-9_-]+|x-cos-[a-z0-9_-]+|x-goog-[a-z0-9_-]+|x-admin-token|x-gateway-shared-secret|x-rapidapi-proxy-secret)=([^&#\s\r\n]+)/gi;
 
 const SENSITIVE_HEADER_RE =
-  /\b(authorization|x-gateway-shared-secret|x-admin-token|x-rapidapi-proxy-secret|cookie)\s*[:=]\s*[^\s,;]+/gi;
+  /\b(x-gateway-shared-secret|x-admin-token|x-rapidapi-proxy-secret|cookie)\s*[:=]\s*[^\s,;]+/gi;
 
 const textEncoder = new TextEncoder();
 
@@ -130,15 +131,20 @@ export function sanitizeSample(
   out = out.replace(/\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9_-]+/gi, "/open-apis/bot/v2/hook/[redacted]");
   out = out.replace(/\/hook\/[A-Za-z0-9_-]+/gi, "/hook/[redacted]");
 
-  // Redact URL userinfo (scheme://user:pass@host -> scheme://[redacted]@host).
-  out = out.replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/\s?#\\@]+)@/g, "$1[redacted]@");
+  // Redact URL userinfo including malformed multi-@ or backslash variants
+  // (e.g. scheme://user:p@ss@host, scheme://user:pass\@host -> scheme://[redacted]@host).
+  out = out.replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/\s?#\r\n]+)@/g, "$1[redacted]@");
 
-  // Redact sensitive query parameters and key=value tokens.
+  // Redact sensitive query/fragment parameters (incl. cloud presigned URL params).
   out = out.replace(SENSITIVE_QUERY_RE, "$1$2=[redacted]");
 
-  // Redact API keys, Bearer tokens, and sensitive header values.
+  // Redact API keys, Bearer/Basic/Digest tokens, and sensitive header values.
   out = out.replace(/\bsk_live_[A-Za-z0-9_-]+/gi, "sk_live_[redacted]");
-  out = out.replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [redacted]");
+  out = out.replace(/\b(Bearer|Basic|Digest)\s+[^\s,;]+/gi, "$1 [redacted]");
+  out = out.replace(
+    /\b(authorization)\s*[:=]\s*(?:(?:Bearer|Basic|Digest|Token|ApiKey)\s+)?[^\s,;]+/gi,
+    "$1: [redacted]",
+  );
   out = out.replace(SENSITIVE_HEADER_RE, "$1: [redacted]");
 
   // Escape control characters to prevent log/card newline injection.
@@ -183,7 +189,8 @@ function isAlertEnabled(env: SecurityAlertEnv): boolean {
 }
 
 function resolveWebhookUrl(env: SecurityAlertEnv): string | null {
-  const raw = (env.FEISHU_SECURITY_WEBHOOK_URL ?? env.FEISHU_ALERT_WEBHOOK ?? "").trim();
+  const primary = env.FEISHU_SECURITY_WEBHOOK_URL?.trim();
+  const raw = primary || env.FEISHU_ALERT_WEBHOOK?.trim() || "";
   if (!raw || DISABLED_VALUES.has(raw.toLowerCase())) return null;
 
   let parsed: URL;
@@ -200,12 +207,20 @@ function resolveWebhookUrl(env: SecurityAlertEnv): string | null {
   }
 
   const host = parsed.hostname.toLowerCase();
-  if (parsed.protocol !== "https:" || !ALLOWED_WEBHOOK_HOSTS.has(host)) return null;
+  const validPort = !parsed.port || parsed.port === "443";
+  if (
+    parsed.protocol !== "https:" ||
+    !ALLOWED_WEBHOOK_HOSTS.has(host) ||
+    !validPort ||
+    !ALLOWED_WEBHOOK_PATH_RE.test(parsed.pathname)
+  ) {
+    return null;
+  }
   return parsed.toString();
 }
 
 function resolveWebhookSecret(env: SecurityAlertEnv): string | undefined {
-  const secret = (env.FEISHU_SECURITY_WEBHOOK_SECRET ?? env.FEISHU_ALERT_SECRET ?? "").trim();
+  const secret = env.FEISHU_SECURITY_WEBHOOK_SECRET?.trim() || env.FEISHU_ALERT_SECRET?.trim() || "";
   return secret || undefined;
 }
 
@@ -398,9 +413,9 @@ export function reportSecurityAlert(
     existing.lastSentAt = nowMs;
     existing.suppressed = 0;
   } else {
+    prevState = { lastSentAt: existing.lastSentAt, suppressed: existing.suppressed };
     existing.suppressed += 1;
     if (existing.suppressed >= SECURITY_ALERT_FLUSH_THRESHOLD) {
-      prevState = { lastSentAt: existing.lastSentAt, suppressed: existing.suppressed };
       suppressedCount = existing.suppressed;
       existing.lastSentAt = nowMs;
       existing.suppressed = 0;

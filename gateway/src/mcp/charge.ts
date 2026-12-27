@@ -1,6 +1,7 @@
 import { cacheKey } from "../constants";
 import { isWellFormedKey } from "../crypto";
 import { resolveKey } from "../keys";
+import type { SecurityRequestMeta } from "../security-alert";
 import { AppError } from "./http";
 
 export interface ChargeRequest {
@@ -26,7 +27,7 @@ const INVALID_KEY = "API key is invalid or revoked. No MinerU job was created.";
  */
 export async function chargeCredits(
   env: Env,
-  input: ChargeRequest & { bearer: string },
+  input: ChargeRequest & { bearer: string; requestMeta?: Partial<SecurityRequestMeta> },
 ): Promise<ChargeResult> {
   if (!isWellFormedKey(input.bearer)) throw new AppError(401, "unauthorized", INVALID_KEY);
 
@@ -35,13 +36,17 @@ export async function chargeCredits(
     throw new AppError(401, "unauthorized", INVALID_KEY);
   }
 
-  const result = await env.USER_LOCK.getByName(resolved.usa_user_id).handle(resolved.id, {
-    op: "charge",
-    cost: input.cost,
-    tool: input.tool,
-    ref: input.ref,
-    idempotencyKey: input.ref,
-  });
+  const result = await env.USER_LOCK.getByName(resolved.usa_user_id).handle(
+    resolved.id,
+    {
+      op: "charge",
+      cost: input.cost,
+      tool: input.tool,
+      ref: input.ref,
+      idempotencyKey: input.ref,
+    },
+    input.requestMeta,
+  );
 
   if (result.status === 401) {
     try {

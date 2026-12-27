@@ -44,7 +44,11 @@ function handleToolError(ctx: ToolContext, tool: string, error: unknown) {
         sample: root.securitySample,
         requestMeta: ctx.requestMeta,
       });
-    } else if (root.code === "image_redirect" || root.code === "upstream_redirect") {
+    } else if (
+      root.code === "image_redirect" ||
+      root.code === "upstream_redirect" ||
+      root.securityReason === "image_redirect"
+    ) {
       reportSecurityAlert(ctx.env, ctx.waitUntil, {
         workerName: SERVICE_NAME,
         severity: "P2",
