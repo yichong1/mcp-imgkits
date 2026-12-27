@@ -21,6 +21,8 @@ const BLOCKED_SSRF_URLS = [
   "http://169.254.170.2/v2/credentials",
   "http://metadata.google.internal/a.pdf",
   "http://metadata.goog/a.wav",
+  "http://metadata.tencentyun.com/latest/meta-data/a.wav",
+  "https://.example.com/a.wav",
   "http://instance-data/a.wav",
   "http://127.0.0.1:4000/a.pdf",
   "https://cdn.example.net:8443/a.wav",
@@ -54,6 +56,9 @@ describe("mcp-audio SSRF protection", () => {
       "http://169.254.169.254/latest/meta-data/x.pdf",
       "http://169.254.170.2/v2/credentials",
       "http://metadata.google.internal/a.pdf",
+      "http://metadata.tencentyun.com/latest/meta-data/a.wav",
+      "https://.example.com/a.wav",
+      "https://cdn.example.net/a.wav\r\n",
       "http://127.0.0.1:4000/a.pdf",
       "http://[::ffff:100.100.100.200]/a.pdf",
     ];

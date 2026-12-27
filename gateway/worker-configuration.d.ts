@@ -19,8 +19,8 @@ interface __BaseEnv_Env {
 	MCP_MARKANY_UPSTREAM?: string;
 	/** Service binding to mcp-markany (preferred; avoids CF 1042 on workers.dev). */
 	MARKANY_MCP?: Fetcher;
-	/** Optional shared secret forwarded to a mounted upstream MCP server. */
-	GATEWAY_SHARED_SECRET?: string;
+	/** Required shared secret forwarded to mounted upstream MCP servers. */
+	GATEWAY_SHARED_SECRET: string;
 	TICKET_ENCRYPTION_KEY: string;
 	ADMIN_TOKEN: string;
 	MINERU_S2S_BEARER: string;
@@ -38,7 +38,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "USA_BASE_URL" | "USA_TIMEOUT_MS" | "MINERU_BASE_URL" | "TICKET_ENCRYPTION_KEY" | "ADMIN_TOKEN" | "MINERU_S2S_BEARER">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "USA_BASE_URL" | "USA_TIMEOUT_MS" | "MINERU_BASE_URL" | "GATEWAY_SHARED_SECRET" | "TICKET_ENCRYPTION_KEY" | "ADMIN_TOKEN" | "MINERU_S2S_BEARER">> {}
 }
 declare module "*.txt" {
 	const value: string;

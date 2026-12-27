@@ -115,8 +115,8 @@ export async function textToSpeech(
   // Validate start args before charge so missing params never empty-charge.
   let startReferAudio: string | undefined;
   if (!rawJobId) {
-    const referAudioRaw = input.refer_audio?.trim();
-    if (!referAudioRaw) {
+    const referAudioRaw = input.refer_audio;
+    if (referAudioRaw === undefined || referAudioRaw.length === 0) {
       throw new ToolError(
         "`refer_audio` (http(s) voice sample URL) is required to start text_to_speech. voiceId library voices are not exposed this wave.",
         "invalid_arguments",

@@ -79,17 +79,19 @@ export const pdfToMarkdownThenTranslateInputSchema = z.object({
 export type PdfToMarkdownThenTranslateInput = z.infer<typeof pdfToMarkdownThenTranslateInputSchema>;
 
 function resolvePdfUrl(input: PdfToMarkdownThenTranslateInput): string {
-  const fromFiles = input.files?.[0]?.trim();
-  const fromUrl = input.file_url?.trim();
-  if (fromUrl && fromFiles && fromUrl !== fromFiles) {
+  const fromFiles = input.files?.[0];
+  const fromUrl = input.file_url;
+  const hasFiles = fromFiles !== undefined && fromFiles.length > 0;
+  const hasUrl = fromUrl !== undefined && fromUrl.length > 0;
+  if (hasUrl && hasFiles && fromUrl!.trim() !== fromFiles!.trim()) {
     throw new ToolError("Provide either `file_url` or `files` (not conflicting values).", "invalid_arguments");
-  }
-  const raw = fromUrl || fromFiles;
-  if (!raw) {
-    throw new ToolError("Provide `file_url` or `files` with exactly one PDF http(s) URL.", "invalid_arguments");
   }
   if (input.files && input.files.length > 1) {
     throw new ToolError("Only one PDF URL is accepted per call.", "invalid_arguments");
+  }
+  const raw = hasUrl ? fromUrl! : hasFiles ? fromFiles! : undefined;
+  if (raw === undefined) {
+    throw new ToolError("Provide `file_url` or `files` with exactly one PDF http(s) URL.", "invalid_arguments");
   }
   return validatePdfUrl(raw, "file_url", MAX_FILE_URL_CHARS);
 }

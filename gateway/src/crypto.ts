@@ -101,7 +101,7 @@ export async function timingSafeEqual(a: string, b: string): Promise<boolean> {
   ]);
   const left = new Uint8Array(digestA);
   const right = new Uint8Array(digestB);
-  let diff = a.length === b.length ? 0 : 1;
+  let diff = left.length ^ right.length;
   for (let i = 0; i < left.length; i++) diff |= (left[i] ?? 0) ^ (right[i] ?? 0);
   return diff === 0;
 }

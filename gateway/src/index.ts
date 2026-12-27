@@ -23,7 +23,7 @@ function requestIdOf(): string {
 }
 
 async function requireAdmin(request: Request, env: Env): Promise<void> {
-  const configured = env.ADMIN_TOKEN.trim();
+  const configured = env.ADMIN_TOKEN?.trim() ?? "";
   if (configured.length < 16) throw new HttpError(500, "misconfigured");
   const presented = (request.headers.get("x-admin-token") ?? "").trim();
   if (!presented || presented.length > 512) throw new HttpError(401, "invalid_admin_token");

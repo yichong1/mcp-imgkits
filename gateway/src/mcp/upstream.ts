@@ -56,6 +56,7 @@ function baseUrl(value: string): string {
 function headersOf(
   context: UpstreamContext,
   extra: Record<string, string> = {},
+  requireSecret = false,
 ): Record<string, string> {
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -65,6 +66,13 @@ function headersOf(
     ...extra,
   };
   const secret = (context.env.GATEWAY_SHARED_SECRET ?? "").trim();
+  if (requireSecret && !secret) {
+    throw new AppError(
+      503,
+      "gateway_misconfigured",
+      "GATEWAY_SHARED_SECRET is not configured on mcp-credit-gateway.",
+    );
+  }
   if (secret) headers["X-Gateway-Shared-Secret"] = secret;
   return headers;
 }
@@ -74,6 +82,7 @@ async function postRpc(
   payload: Record<string, unknown>,
   timeoutMs: number,
   extraHeaders: Record<string, string> = {},
+  requireSecret = false,
 ): Promise<Response> {
   const base = baseUrl(context.mount.upstream);
   const binding = context.mount.binding;
@@ -83,7 +92,7 @@ async function postRpc(
   const requestUrl = `${base || `https://${context.mount.fallbackHost}`}/mcp`;
   const init: RequestInit = {
     method: "POST",
-    headers: headersOf(context, extraHeaders),
+    headers: headersOf(context, extraHeaders, requireSecret),
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(timeoutMs),
   };
@@ -287,8 +296,21 @@ export async function callMountedTool(
       },
       UPSTREAM_CALL_TIMEOUT_MS,
       extraHeaders,
+      true,
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof AppError && error.code === "gateway_misconfigured") {
+      logEvent("error", "upstream_gateway_secret_missing", {
+        upstream: label,
+        tool: name,
+        job_id: options.jobId,
+      });
+      return upstreamErrorResult(
+        `${label} upstream gateway authentication is not configured.`,
+        "gateway_misconfigured",
+        options,
+      );
+    }
     logEvent("warn", "upstream_call_unavailable", {
       upstream: label,
       tool: name,

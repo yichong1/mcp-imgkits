@@ -71,14 +71,15 @@ export async function separateStems(
   input: SeparateStemsInput,
 ): Promise<Record<string, unknown>> {
   const rawJobId = input.job_id?.trim();
-  const rawAudioUrl = input.audio_url?.trim();
-  if (!rawJobId && !rawAudioUrl) {
+  const rawAudioUrl = input.audio_url;
+  const hasAudioUrl = rawAudioUrl !== undefined && rawAudioUrl.length > 0;
+  if (!rawJobId && !hasAudioUrl) {
     throw new ToolError(
       "Provide `audio_url` to start a job, or `job_id` to poll an existing job.",
       "invalid_arguments",
     );
   }
-  if (rawJobId && rawAudioUrl) {
+  if (rawJobId && hasAudioUrl) {
     throw new ToolError("Provide exactly one of `audio_url` (start) or `job_id` (poll).", "invalid_arguments");
   }
 

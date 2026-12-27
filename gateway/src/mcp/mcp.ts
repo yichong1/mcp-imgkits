@@ -294,6 +294,34 @@ async function handleMountedToolCall(
 ): Promise<Record<string, unknown>> {
   const jobId = context.deps.randomId();
 
+  // Fail-fast BEFORE charging user credits if gateway -> sub-worker auth secret is missing.
+  if (!(context.env.GATEWAY_SHARED_SECRET ?? "").trim()) {
+    logEvent("error", "upstream_gateway_secret_missing", {
+      upstream: route.label,
+      tool: name,
+      job_id: jobId,
+    });
+    return {
+      content: [
+        {
+          type: "text",
+          text: `${route.label} upstream gateway authentication is not configured. No credit was charged and no upstream tool call was made.`,
+        },
+      ],
+      structuredContent: {
+        error: {
+          code: "gateway_misconfigured",
+          status: 503,
+          message: `${route.label} upstream gateway authentication is not configured.`,
+          charged: false,
+          job_id: jobId,
+          charge_id: null,
+        },
+      },
+      isError: true,
+    };
+  }
+
   let charge;
   try {
     charge = await context.charge({ cost: route.cost, tool: name, ref: jobId });

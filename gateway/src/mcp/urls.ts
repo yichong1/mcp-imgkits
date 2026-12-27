@@ -30,6 +30,7 @@ const BLOCKED_DOMAINS = [
   "invalid",
   "example",
   "metadata.goog",
+  "metadata.tencentyun.com",
   // Wildcard loopback / IP-embedding / DNS-rebinding services
   "nip.io",
   "sslip.io",
@@ -54,6 +55,7 @@ const BLOCKED_HOSTS = new Set([
   "metadata.google.internal",
   "metadata.goog",
   "metadata.azure.internal",
+  "metadata.tencentyun.com",
   "instance-data",
   "kubernetes.default",
   "kubernetes.default.svc",
@@ -117,7 +119,7 @@ export function validateFileUrl(raw: unknown): string {
   }
 
   const rawHost = url.hostname.toLowerCase();
-  if (!rawHost || rawHost.includes("..")) {
+  if (!rawHost || rawHost.startsWith(".") || rawHost.includes("..")) {
     throw new AppError(400, "invalid_file_url", "File URL has an invalid hostname.");
   }
   const host = rawHost.replace(/\.+$/, "");

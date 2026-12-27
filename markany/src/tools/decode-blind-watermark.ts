@@ -76,13 +76,14 @@ export async function decodeBlindWatermark(
   input: DecodeBlindWatermarkInput,
 ): Promise<Record<string, unknown>> {
   const rawJobId = input.job_id?.trim();
-  const rawSource = input.source_url?.trim();
-  if (Boolean(rawJobId) === Boolean(rawSource)) {
+  const rawSource = input.source_url;
+  const hasSource = rawSource !== undefined && rawSource.length > 0;
+  if (Boolean(rawJobId) === hasSource) {
     throw new ToolError("Provide exactly one of `source_url` (start a job) or `job_id` (poll a job).", "invalid_arguments");
   }
 
   const jobId = rawJobId ? validateJobId(rawJobId) : undefined;
-  const sourceUrl = rawSource ? assertPublicUrl(rawSource, "source_url") : undefined;
+  const sourceUrl = hasSource ? assertPublicUrl(rawSource!, "source_url") : undefined;
 
   requireUpstreamConfigured(ctx);
   const idempotencyKey = resolveIdempotencyKey(input.idempotency_key);

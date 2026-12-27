@@ -10,6 +10,7 @@ const BLOCKED_HOSTS = new Set([
   "metadata.google.internal",
   "metadata.goog",
   "metadata.azure.internal",
+  "metadata.tencentyun.com",
   "instance-data",
   "kubernetes.default",
   "kubernetes.default.svc",
@@ -34,6 +35,7 @@ const BLOCKED_DOMAINS = [
   "invalid",
   "example",
   "metadata.goog",
+  "metadata.tencentyun.com",
   // Wildcard loopback / IP-embedding / DNS-rebinding services
   "nip.io",
   "sslip.io",
@@ -118,7 +120,7 @@ export function assertPublicUrl(raw: string, field: string, maxLength = DEFAULT_
   }
 
   const rawHost = url.hostname.toLowerCase();
-  if (!rawHost || rawHost.includes("..")) {
+  if (!rawHost || rawHost.startsWith(".") || rawHost.includes("..")) {
     throw new ToolError(`${field} has an invalid hostname.`, "invalid_url");
   }
   const host = rawHost.replace(/\.+$/, "");

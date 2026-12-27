@@ -161,7 +161,7 @@ npm run dev
 | \`TICKET_ENCRYPTION_KEY\` | 是 | AES-256-GCM 密钥，解码后 32 字节 |
 | \`ADMIN_TOKEN\` | 是 | 小助理 \`X-Admin-Token\`，至少 16 字符 |
 | \`MINERU_S2S_BEARER\` | 是 | 单独签发的 MinerU 服务端 Bearer |
-| \`GATEWAY_SHARED_SECRET\` | 否 | 可选；转发上游时作为 \`X-Gateway-Shared-Secret\` |
+| \`GATEWAY_SHARED_SECRET\` | 是 | 必填；转发上游 MCP 工具时作为 \`X-Gateway-Shared-Secret\`（缺失时拒绝转发且不扣分） |
 
 \`MINERU_S2S_BEARER\` 禁止复用前端旧 MinerU Key、RapidAPI/proxy token 或任何旧网关 Key。只通过 \`wrangler secret put\` 或本地 \`.dev.vars\` 设置，不要写进 \`wrangler.jsonc\`、源码、测试或 README。
 
@@ -181,9 +181,9 @@ npm run dev
 - 合并顺序固定为本地工具 → TransMonkey → MarkAny；重名工具只保留先出现的那个。
 - 每个上游的 \`tools/list\` 独立 fail-open：失败或 8 秒超时只记 warn，并返回其余工具，不会 500。
 - \`tools/call\` 仍要 Bearer；转发前先按本仓同一套 \`UserLock\` 扣分，扣分成功后才请求上游；上游调用超时 120 秒。
-- 转发时带 \`X-Access-Channel: mcp-gateway\`、\`X-Mcp-Charge-Id\`、可选 \`X-Gateway-Shared-Secret\`；\`tools/call\` 另带同请求的 \`Authorization: Bearer\`。
+- 转发时带 \`X-Access-Channel: mcp-gateway\`、\`X-Mcp-Charge-Id\`、必填 \`X-Gateway-Shared-Secret\`；\`tools/call\` 另带同请求的 \`Authorization: Bearer\`。
 - 扣分成功后上游失败或返回 JSON-RPC 错误时，返回 \`isError: true\`，\`structuredContent\` 带 \`charged: true\` 和 \`charge_id\`；没有自动退款。
-- \`GATEWAY_SHARED_SECRET\` 是可选 secret，设置后同时用于两个上游的 \`tools/list\` 和 \`tools/call\`。不要把它写进源码或 \`wrangler.jsonc\`。
+- \`GATEWAY_SHARED_SECRET\` 是必填 secret，\`tools/call\` 扣费前强制校验非空并随请求透传至各子 Worker 验签。不要把它写进源码或 \`wrangler.jsonc\`。
 
 路由与费用：
 
@@ -206,6 +206,7 @@ openssl rand -base64 32 | npx wrangler secret put TICKET_ENCRYPTION_KEY
 openssl rand -base64 32 | npx wrangler secret put ADMIN_TOKEN
 # 使用单独签发的值，不要复用任何旧 Key。
 npx wrangler secret put MINERU_S2S_BEARER
+openssl rand -hex 32 | npx wrangler secret put GATEWAY_SHARED_SECRET
 
 npx wrangler deploy
 \`\`\`

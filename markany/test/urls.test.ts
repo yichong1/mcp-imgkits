@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assertPublicUrl } from "../src/urls";
+import { decodeBlindWatermark } from "../src/tools/decode-blind-watermark";
+import { jsonResponse, mockFetch, testCtx } from "./helpers";
 
 describe("assertPublicUrl", () => {
   it("accepts a public https URL", () => {
@@ -67,6 +69,8 @@ describe("assertPublicUrl", () => {
       "http://169.254.170.2/v2/credentials",
       "http://metadata.google.internal/a.pdf",
       "http://metadata.goog/a.png",
+      "http://metadata.tencentyun.com/latest/meta-data/a.png",
+      "https://.example.com/a.png",
       "http://127.0.0.1:4000/a.pdf",
       "https://cdn.example.net:8443/a.png",
       "http://[::ffff:100.100.100.200]/a.pdf",
@@ -76,5 +80,16 @@ describe("assertPublicUrl", () => {
     ]) {
       expect(() => assertPublicUrl(url, "source_url"), `expected reject for ${url}`).toThrow();
     }
+  });
+
+  it("rejects untrimmed trailing CRLF in decode_blind_watermark without calling upstream", async () => {
+    const { fetchMock } = mockFetch(() => jsonResponse({}));
+    await expect(
+      decodeBlindWatermark(testCtx, {
+        source_url: "https://cdn.example.net/a.png\r\n",
+        wait_seconds: 1,
+      }),
+    ).rejects.toThrow(/control characters/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

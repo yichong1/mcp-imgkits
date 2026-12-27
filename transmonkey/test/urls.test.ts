@@ -16,6 +16,8 @@ const BLOCKED_SSRF_URLS = [
   "http://169.254.170.2/v2/credentials",
   "http://metadata.google.internal/a.pdf",
   "http://metadata.goog/a.pdf",
+  "http://metadata.tencentyun.com/latest/meta-data/a.pdf",
+  "https://.example.com/a.pdf",
   "http://instance-data/a.pdf",
   "http://service.internal/a.pdf",
   "http://printer.local/a.pdf",

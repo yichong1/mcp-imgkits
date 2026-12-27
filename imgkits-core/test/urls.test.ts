@@ -62,6 +62,8 @@ describe("assertPublicUrl", () => {
       "http://169.254.170.2/v2/credentials",
       "http://metadata.google.internal/a.pdf",
       "http://metadata.goog/a.png",
+      "http://metadata.tencentyun.com/latest/meta-data/a.png",
+      "https://.example.com/a.png",
       "http://127.0.0.1:4000/a.pdf",
       "https://cdn.example.net:8443/a.png",
       "http://[::ffff:100.100.100.200]/a.pdf",

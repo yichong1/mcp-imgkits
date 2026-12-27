@@ -304,6 +304,36 @@ describe("TransMonkey mount", () => {
     expect(bodyOf(response).result).toMatchObject({ isError: true });
     expect(events).toEqual([]);
   });
+
+  it("fails fast without charging or forwarding when GATEWAY_SHARED_SECRET is missing", async () => {
+    const { context, events, chargeRequests } = makeContext(() => {
+      throw new Error("should not fetch");
+    });
+    const envWithoutSecret = { ...ENV, GATEWAY_SHARED_SECRET: "   " } as unknown as Env;
+    const response = await handleMcpBody(
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "translate_text", arguments: { text: "hi" } },
+      },
+      { ...context, env: envWithoutSecret },
+    );
+
+    expect(bodyOf(response).result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        error: {
+          code: "gateway_misconfigured",
+          status: 503,
+          charged: false,
+          charge_id: null,
+        },
+      },
+    });
+    expect(chargeRequests).toEqual([]);
+    expect(events).toEqual([]);
+  });
 });
 
 describe("local tools stay local when the mount is configured", () => {
