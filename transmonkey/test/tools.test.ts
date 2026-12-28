@@ -381,6 +381,70 @@ describe("translateImage", () => {
       },
     });
   });
+
+  it("preserves full failureDetails and single charge_id apology when a newly created charged job fails completely", async () => {
+    mockFetch((url) => {
+      const path = new URL(url).pathname;
+      if (path === "/img-translate/create") {
+        return jsonResponse({ code: 0, data: { jobId: "img-new-failed", status: 0, status_str: "waiting" } });
+      }
+      if (path === "/img-translate/status") {
+        return jsonResponse({
+          code: 0,
+          data: {
+            status: -1,
+            status_str: "failed",
+            completion_status: "failed",
+            total_count: 2,
+            succeeded_count: 0,
+            failed_count: 2,
+            error_code: "provider_failed",
+            result: [false, false],
+            item_errors: {
+              "0": { code: "provider_failed", message: "Engine timeout" },
+              "1": { code: "provider_failed", message: "Engine timeout" },
+            },
+          },
+        });
+      }
+      return jsonResponse({ code: 1, msg: "unexpected route" });
+    });
+
+    const ctx = { ...testCtx, chargeId: "ch_gw_img_fail" };
+    let thrown: unknown;
+    try {
+      await translateImage(ctx, {
+        image_urls: ["https://images.transmonkey.com/1.png", "https://images.transmonkey.com/2.png"],
+        from: "en",
+        to: "zh",
+        wait_seconds: 0,
+        idempotency_key: "img-new-fail-key",
+      });
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toMatchObject({
+      code: "upstream_job_failed",
+      details: {
+        job_id: "img-new-failed",
+        status: "failed",
+        total_count: 2,
+        succeeded_count: 0,
+        failed_count: 2,
+        error_code: "provider_failed",
+        charge_id: "ch_gw_img_fail",
+        item_errors: [
+          { index: 0, code: "provider_failed", message: "Engine timeout" },
+          { index: 1, code: "provider_failed", message: "Engine timeout" },
+        ],
+      },
+    });
+    const msg = (thrown as Error).message;
+    const matches = msg.match(/charge_id=ch_gw_img_fail/g) ?? [];
+    expect(matches).toHaveLength(1);
+    expect(msg.match(/automatic refund API/g) ?? []).toHaveLength(1);
+  });
 });
 
 describe("translateSubtitle", () => {

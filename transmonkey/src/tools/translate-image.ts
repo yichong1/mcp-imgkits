@@ -10,6 +10,7 @@ import {
   imageStatus,
   pollJob,
   type JobState,
+  type PollResult,
 } from "../upstream";
 import {
   billTool,
@@ -143,6 +144,8 @@ function imageResult(jobId: string, state: JobState, billed?: BilledCall): Recor
     };
   }
 
+  const charged = Boolean(billed && billed.charge.charged > 0);
+  const chargeId = billed?.charge.charge_id ?? billed?.idempotencyKey;
   const failureDetails: Record<string, unknown> = {
     ...base,
     status: "failed",
@@ -151,10 +154,9 @@ function imageResult(jobId: string, state: JobState, billed?: BilledCall): Recor
     ...(state.failed_count !== undefined ? { failed_count: state.failed_count } : {}),
     ...(state.error_code ? { error_code: state.error_code } : {}),
     ...(state.item_errors && state.item_errors.length > 0 ? { item_errors: state.item_errors } : {}),
+    ...(charged && chargeId ? { charge_id: chargeId } : {}),
   };
 
-  const charged = Boolean(billed && billed.charge.charged > 0);
-  const chargeId = billed?.charge.charge_id ?? billed?.idempotencyKey;
   const failureTag = state.error_code ?? state.status_str ?? state.status ?? "unknown";
   throw new ToolError(
     `Image translation job ${jobId} failed upstream (${failureTag}).` +
@@ -196,6 +198,8 @@ export async function translateImage(
   const idempotencyKey = resolveIdempotencyKey(input.idempotency_key);
   const billed = await billTool(ctx, "translate_image", idempotencyKey);
 
+  let jobId: string;
+  let polled: PollResult;
   try {
     const userId = await pseudoUpstreamUserId(ctx.authToken, idempotencyKey);
     const createPayload = await imageCreate(ctx.env, {
@@ -206,21 +210,23 @@ export async function translateImage(
       font: input.font ?? "noto",
       userId,
     });
-    const jobId = extractJobId(createPayload);
-    if (!jobId) {
+    const extractedJobId = extractJobId(createPayload);
+    if (!extractedJobId) {
       throw new ToolError(
         "Image translation create did not return a jobId.",
         "invalid_upstream_response",
         { upstream: createPayload },
       );
     }
+    jobId = extractedJobId;
 
-    const polled = await pollJob(() => imageStatus(ctx.env, jobId), {
+    polled = await pollJob(() => imageStatus(ctx.env, jobId), {
       timeoutMs: waitMs,
       intervalMs: defaultPollInterval(ctx.env),
     });
-    return imageResult(jobId, polled.state, billed);
   } catch (error) {
     raiseAfterCharge(error, billed);
   }
+
+  return imageResult(jobId, polled.state, billed);
 }

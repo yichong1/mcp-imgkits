@@ -167,6 +167,34 @@ describe("job status mapping", () => {
     expect(state.error_code).toBe("provider_failed");
     expect(state.item_errors).toHaveLength(2);
   });
+
+  it("handles 5000-space remark in linear time without ReDoS", () => {
+    const spaces = " ".repeat(5000);
+    const start = performance.now();
+    const state = normalizeJobState({
+      status: 10,
+      result: [{ result_url: "https://cdn.test/1.png" }, false],
+      remark: `${spaces}[not_truncated]`,
+    });
+    const elapsedMs = performance.now() - start;
+    expect(elapsedMs).toBeLessThan(5);
+    expect(state.state).toBe("partial_failed");
+  });
+
+  it("treats array document results with translatedFileUrl and downloadUrl as done", () => {
+    const state = normalizeJobState({
+      status: 10,
+      status_str: "done",
+      result: [
+        { translatedFileUrl: "https://cdn.test/out-1.pdf" },
+        { downloadUrl: "https://cdn.test/out-2.pdf" },
+      ],
+    });
+    expect(state.state).toBe("done");
+    expect(state.result_urls).toEqual(["https://cdn.test/out-1.pdf", "https://cdn.test/out-2.pdf"]);
+    expect(state.succeeded_count).toBe(2);
+    expect(state.failed_count).toBe(0);
+  });
 });
 
 describe("chunkTextForUpstream", () => {

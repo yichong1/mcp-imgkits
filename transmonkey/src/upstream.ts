@@ -268,10 +268,31 @@ function nonNegativeInt(value: unknown): number | undefined {
 }
 
 function stripTruncationSuffix(text: string): string {
-  return text
-    .replace(/\s*(?:\.\.\.|…)?\s*\[truncated(?:;[^\]]*)?\]\s*$/i, "")
-    .replace(/[;\s]+$/, "")
-    .trim();
+  let s = text.trimEnd();
+  if (s.endsWith("]")) {
+    const openIdx = s.lastIndexOf("[");
+    if (openIdx !== -1) {
+      const lower = s.slice(openIdx).toLowerCase();
+      if (lower === "[truncated]" || lower.startsWith("[truncated;")) {
+        s = s.slice(0, openIdx).trimEnd();
+        if (s.endsWith("...")) {
+          s = s.slice(0, -3).trimEnd();
+        } else if (s.endsWith("…")) {
+          s = s.slice(0, -1).trimEnd();
+        }
+      }
+    }
+  }
+  let end = s.length;
+  while (end > 0) {
+    const ch = s.charCodeAt(end - 1);
+    if (ch === 59 || ch === 32 || ch === 9 || ch === 10 || ch === 13) {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  return s.slice(0, end).trim();
 }
 
 function normalizeItemErrorEntry(index: number, raw: unknown): JobItemError | undefined {
@@ -350,7 +371,17 @@ function isValidImageResultEntry(entry: unknown): boolean {
   }
   const rec = asRecord(entry);
   if (!rec) return false;
-  for (const key of ["result_url", "resultUrl", "url", "translated_url", "translatedUrl"]) {
+  for (const key of [
+    "result_url",
+    "resultUrl",
+    "url",
+    "translated_url",
+    "translatedUrl",
+    "translatedFileUrl",
+    "translated_file_url",
+    "downloadUrl",
+    "download_url",
+  ]) {
     const val = rec[key];
     if (typeof val === "string" && /^https?:\/\//i.test(val.trim())) return true;
   }
