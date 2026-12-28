@@ -222,10 +222,22 @@ export function collectResultUrls(value: unknown): string[] {
   return [...urls].slice(0, 50);
 }
 
+export type JobItemError = {
+  index: number;
+  code?: string;
+  message: string;
+};
+
 export type JobState = {
-  state: "pending" | "done" | "failed";
+  state: "pending" | "done" | "partial_failed" | "failed";
   status?: number | string;
   status_str?: string;
+  completion_status?: string;
+  total_count?: number;
+  succeeded_count?: number;
+  failed_count?: number;
+  item_errors?: JobItemError[];
+  error_code?: string;
   result?: unknown;
   result_urls: string[];
   remark?: string;
@@ -245,7 +257,107 @@ const FAILED_WORDS = new Set([
   "rejected",
 ]);
 
-function statusToState(raw: unknown, statusStr?: string): JobState["state"] | undefined {
+function nonNegativeInt(value: unknown): number | undefined {
+  if (typeof value === "number") {
+    return Number.isInteger(value) && value >= 0 ? value : undefined;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    return Number(value.trim());
+  }
+  return undefined;
+}
+
+function stripTruncationSuffix(text: string): string {
+  return text
+    .replace(/\s*(?:\.\.\.|…)?\s*\[truncated(?:;[^\]]*)?\]\s*$/i, "")
+    .replace(/[;\s]+$/, "")
+    .trim();
+}
+
+function normalizeItemErrorEntry(index: number, raw: unknown): JobItemError | undefined {
+  if (!Number.isInteger(index) || index < 0) return undefined;
+  if (typeof raw === "string") {
+    const message = stripTruncationSuffix(redactSecrets(raw.trim()));
+    if (!message) return undefined;
+    return { index, message };
+  }
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const rawCode = rec.code ?? rec.error_code ?? rec.errorCode;
+  const code = typeof rawCode === "string" && rawCode.trim() ? rawCode.trim().toLowerCase() : undefined;
+  const rawMsg = rec.message ?? rec.error ?? rec.reason ?? rec.detail;
+  const msg = typeof rawMsg === "string" ? stripTruncationSuffix(redactSecrets(rawMsg.trim())) : "";
+  const message = msg || (code ? code.replace(/_/g, " ") : "");
+  if (!message && !code) return undefined;
+  return {
+    index,
+    ...(code ? { code } : {}),
+    message,
+  };
+}
+
+function parseRemarkItemErrors(remark?: string): JobItemError[] {
+  if (!remark) return [];
+  const cleaned = stripTruncationSuffix(remark);
+  if (!cleaned) return [];
+  const byIndex = new Map<number, JobItemError>();
+  const segmentRegex = /#(\d+)\s+([a-z][a-z0-9_]*)(?:(?:\s*[:\-]\s*|\s+)([^;]+))?(?=;|$)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = segmentRegex.exec(cleaned)) !== null) {
+    const idx = Number(match[1]);
+    const code = match[2].trim().toLowerCase();
+    const message = typeof match[3] === "string" ? stripTruncationSuffix(redactSecrets(match[3].trim())) : "";
+    const normalized = normalizeItemErrorEntry(idx, { code, message });
+    if (normalized) byIndex.set(normalized.index, normalized);
+  }
+  return [...byIndex.values()].sort((a, b) => a.index - b.index);
+}
+
+function extractItemErrors(rawErrors: unknown, remark?: string): JobItemError[] {
+  const byIndex = new Map<number, JobItemError>();
+  if (Array.isArray(rawErrors)) {
+    for (let i = 0; i < rawErrors.length; i += 1) {
+      const entry = rawErrors[i];
+      if (!entry) continue;
+      const rec = asRecord(entry);
+      const idx = nonNegativeInt(rec?.index) ?? i;
+      const normalized = normalizeItemErrorEntry(idx, entry);
+      if (normalized) byIndex.set(normalized.index, normalized);
+    }
+  } else {
+    const rec = asRecord(rawErrors);
+    if (rec) {
+      for (const [key, value] of Object.entries(rec)) {
+        const valueRec = asRecord(value);
+        const idx = nonNegativeInt(valueRec?.index) ?? nonNegativeInt(key);
+        if (idx === undefined) continue;
+        const normalized = normalizeItemErrorEntry(idx, value);
+        if (normalized) byIndex.set(normalized.index, normalized);
+      }
+    }
+  }
+  if (byIndex.size === 0 && remark) {
+    for (const entry of parseRemarkItemErrors(remark)) {
+      byIndex.set(entry.index, entry);
+    }
+  }
+  return [...byIndex.values()].sort((a, b) => a.index - b.index);
+}
+
+function isValidImageResultEntry(entry: unknown): boolean {
+  if (typeof entry === "string") {
+    return /^https?:\/\//i.test(entry.trim());
+  }
+  const rec = asRecord(entry);
+  if (!rec) return false;
+  for (const key of ["result_url", "resultUrl", "url", "translated_url", "translatedUrl"]) {
+    const val = rec[key];
+    if (typeof val === "string" && /^https?:\/\//i.test(val.trim())) return true;
+  }
+  return false;
+}
+
+function statusToState(raw: unknown, statusStr?: string): "pending" | "done" | "failed" | undefined {
   const word = statusStr?.trim().toLowerCase();
   if (word) {
     if (DONE_WORDS.has(word)) return "done";
@@ -268,7 +380,7 @@ function statusToState(raw: unknown, statusStr?: string): JobState["state"] | un
 /**
  * Map doc/image job status to a small stable state. Doc: -2 expired, -1 fail,
  * 0 waiting, 1 queried, 2 translating, 10 done. Image: -1 fail, 0 waiting,
- * 2 processing, 10 done.
+ * 2 processing, 10 done (or partial_failed/failed when batch items fail).
  */
 export function normalizeJobState(payload: unknown): JobState {
   const record = asRecord(payload) ?? {};
@@ -280,13 +392,30 @@ export function normalizeJobState(payload: unknown): JobState {
         ? record.statusStr
         : undefined;
 
-  let state = statusToState(rawStatus, statusStr);
-  if (!state) {
-    if (record.done === true || record.finished === true || record.completed === true) state = "done";
-    else if (record.failed === true || record.error === true) state = "failed";
-    else if (typeof record.progress === "number" && record.progress >= 100) state = "done";
-    else state = "pending";
+  let baseState = statusToState(rawStatus, statusStr);
+  if (!baseState) {
+    if (record.done === true || record.finished === true || record.completed === true) baseState = "done";
+    else if (record.failed === true || record.error === true) baseState = "failed";
+    else if (typeof record.progress === "number" && record.progress >= 100) baseState = "done";
+    else baseState = "pending";
   }
+
+  const rawCompletion =
+    typeof record.completion_status === "string" && record.completion_status.trim()
+      ? record.completion_status.trim().toLowerCase()
+      : undefined;
+
+  const explicitTotal = nonNegativeInt(record.total_count);
+  const explicitSucceeded = nonNegativeInt(record.succeeded_count);
+  const explicitFailed = nonNegativeInt(record.failed_count);
+  const explicitErrorCode =
+    typeof record.error_code === "string" && record.error_code.trim()
+      ? record.error_code.trim()
+      : typeof record.errorCode === "string" && record.errorCode.trim()
+        ? record.errorCode.trim()
+        : undefined;
+
+  const remark = upstreamRemark(payload);
 
   const result =
     record.result ??
@@ -301,13 +430,111 @@ export function normalizeJobState(payload: unknown): JobState {
     for (const url of collectResultUrls(record[key])) if (!urls.includes(url)) urls.push(url);
   }
 
+  const resultArray = Array.isArray(result) ? result : undefined;
+  const originImgs = Array.isArray(record.img)
+    ? record.img
+    : Array.isArray(record.origin_img)
+      ? record.origin_img
+      : undefined;
+
+  let arrayTotal = 0;
+  let arraySucceeded = 0;
+  const arrayFailedIndices: number[] = [];
+  if (resultArray) {
+    arrayTotal = Math.max(resultArray.length, originImgs?.length ?? 0);
+    for (let i = 0; i < arrayTotal; i += 1) {
+      if (isValidImageResultEntry(resultArray[i])) {
+        arraySucceeded += 1;
+      } else {
+        arrayFailedIndices.push(i);
+      }
+    }
+  }
+
+  const isTerminalCompletion =
+    rawCompletion === "partial_failed" || rawCompletion === "failed" || rawCompletion === "succeeded";
+  const isTerminal = baseState !== "pending" || isTerminalCompletion;
+
+  const totalCount = explicitTotal ?? (resultArray && isTerminal ? arrayTotal : undefined);
+  const succeededCount =
+    explicitSucceeded ??
+    (resultArray && isTerminal
+      ? arraySucceeded
+      : totalCount !== undefined && explicitFailed !== undefined
+        ? Math.max(0, totalCount - explicitFailed)
+        : undefined);
+  const failedCount =
+    explicitFailed ??
+    (totalCount !== undefined && succeededCount !== undefined
+      ? Math.max(0, totalCount - succeededCount)
+      : resultArray && isTerminal
+        ? arrayFailedIndices.length
+        : undefined);
+
+  let itemErrors = extractItemErrors(record.item_errors ?? record.itemErrors, remark);
+
+  let state: JobState["state"] = baseState;
+  if (isTerminal) {
+    const effectiveSucceeded = succeededCount ?? urls.length;
+    const effectiveFailed =
+      failedCount ?? (totalCount !== undefined ? Math.max(0, totalCount - effectiveSucceeded) : 0);
+    const hasFailureSignal =
+      rawCompletion === "partial_failed" ||
+      effectiveFailed > 0 ||
+      (resultArray !== undefined && arrayFailedIndices.length > 0);
+
+    if (
+      baseState === "failed" ||
+      rawCompletion === "failed" ||
+      (hasFailureSignal && effectiveSucceeded === 0) ||
+      (resultArray !== undefined && arrayTotal > 0 && arraySucceeded === 0 && urls.length === 0)
+    ) {
+      state = "failed";
+    } else if (hasFailureSignal && effectiveSucceeded > 0) {
+      state = "partial_failed";
+    } else {
+      state = "done";
+    }
+  }
+
+  if (state === "partial_failed" || state === "failed") {
+    if (arrayFailedIndices.length > 0) {
+      const covered = new Set(itemErrors.map((entry) => entry.index));
+      const merged = [...itemErrors];
+      for (const idx of arrayFailedIndices) {
+        if (!covered.has(idx)) {
+          merged.push({
+            index: idx,
+            code: explicitErrorCode ?? "translation_failed",
+            message: "Image translation failed for this item",
+          });
+        }
+      }
+      itemErrors = merged.sort((a, b) => a.index - b.index);
+    }
+  }
+
+  let errorCode = explicitErrorCode;
+  if (!errorCode && state === "partial_failed") {
+    const distinctCodes = new Set(itemErrors.map((entry) => entry.code).filter((c): c is string => Boolean(c)));
+    errorCode = distinctCodes.size === 1 ? [...distinctCodes][0] : "partial_failed";
+  } else if (!errorCode && state === "failed") {
+    errorCode = itemErrors.find((entry) => entry.code)?.code;
+  }
+
   return {
     state,
     ...(typeof rawStatus === "number" || typeof rawStatus === "string" ? { status: rawStatus } : {}),
     ...(statusStr ? { status_str: statusStr } : {}),
+    ...(rawCompletion ? { completion_status: rawCompletion } : {}),
+    ...(totalCount !== undefined ? { total_count: totalCount } : {}),
+    ...(succeededCount !== undefined ? { succeeded_count: succeededCount } : {}),
+    ...(failedCount !== undefined ? { failed_count: failedCount } : {}),
+    ...(itemErrors.length > 0 ? { item_errors: itemErrors } : {}),
+    ...(errorCode ? { error_code: errorCode } : {}),
     ...(result !== undefined ? { result } : {}),
     result_urls: urls,
-    ...(upstreamRemark(payload) ? { remark: upstreamRemark(payload) } : {}),
+    ...(remark ? { remark } : {}),
     payload,
   };
 }

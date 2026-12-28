@@ -248,9 +248,138 @@ describe("translateImage", () => {
     );
 
     const result = await translateImage(testCtx, { job_id: "img-existing", wait_seconds: 1 });
+    expect(result.status).toBe("done");
+    expect(result.warning).toBeUndefined();
+    expect(result.item_errors).toBeUndefined();
     expect(result.resumed).toBe(true);
     expect(calls.every((call) => new URL(call.url).pathname === "/img-translate/status")).toBe(true);
     expect(calls.some((call) => call.url.endsWith("/v1/charge"))).toBe(false);
+  });
+
+  it("returns status=partial_failed with counts, item_errors, error_code, and warning instead of done", async () => {
+    mockFetch((url) => {
+      const path = new URL(url).pathname;
+      if (path === "/img-translate/create") {
+        return jsonResponse({ code: 0, data: { jobId: "img-partial-1", status: 0, status_str: "waiting" } });
+      }
+      if (path === "/img-translate/status") {
+        return jsonResponse({
+          code: 0,
+          data: {
+            status: 10,
+            status_str: "done",
+            completion_status: "partial_failed",
+            total_count: 3,
+            succeeded_count: 2,
+            failed_count: 1,
+            error_code: "source_hotlink_forbidden",
+            result: [
+              { result_url: "https://cdn.test/1.png" },
+              false,
+              { result_url: "https://cdn.test/3.png" },
+            ],
+            item_errors: {
+              "1": { code: "source_hotlink_forbidden", message: "HTTP 403 from origin" },
+            },
+            remark: "partial_failed (1/3 failed): #1 source_hotlink_forbidden HTTP 403 from origin",
+          },
+        });
+      }
+      return jsonResponse({ code: 1, msg: "unexpected route" });
+    });
+
+    const result = await translateImage(testCtx, {
+      image_urls: [
+        "https://images.transmonkey.com/1.png",
+        "https://images.transmonkey.com/2.png",
+        "https://images.transmonkey.com/3.png",
+      ],
+      from: "en",
+      to: "zh",
+      wait_seconds: 0,
+      idempotency_key: "img-partial-key",
+    });
+
+    expect(result.status).toBe("partial_failed");
+    expect(result.total_count).toBe(3);
+    expect(result.succeeded_count).toBe(2);
+    expect(result.failed_count).toBe(1);
+    expect(result.translated_image_urls).toEqual(["https://cdn.test/1.png", "https://cdn.test/3.png"]);
+    expect(result.item_errors).toEqual([
+      { index: 1, code: "source_hotlink_forbidden", message: "HTTP 403 from origin" },
+    ]);
+    expect(result.error_code).toBe("source_hotlink_forbidden");
+    expect(String(result.warning)).toMatch(/2\/3.*1 failed/i);
+  });
+
+  it("returns status=partial_failed on resume even when legacy upstream omits completion_status", async () => {
+    mockFetch(() =>
+      jsonResponse({
+        code: 0,
+        data: {
+          status: 10,
+          status_str: "done",
+          result: [{ result_url: "https://cdn.test/1.png" }, false],
+          remark: "partial_failed (1/2 failed): #1 download_failed HTTP 404 ...[truncated; see laravel log]",
+        },
+      }),
+    );
+
+    const result = await translateImage(testCtx, { job_id: "img-legacy-partial", wait_seconds: 1 });
+    expect(result.status).toBe("partial_failed");
+    expect(result.total_count).toBe(2);
+    expect(result.succeeded_count).toBe(1);
+    expect(result.failed_count).toBe(1);
+    expect(result.translated_image_urls).toEqual(["https://cdn.test/1.png"]);
+    expect(result.item_errors).toEqual([{ index: 1, code: "download_failed", message: "HTTP 404" }]);
+    expect(result.error_code).toBe("download_failed");
+    expect(result.resumed).toBe(true);
+    expect(String(result.warning)).toMatch(/Partial failure/i);
+  });
+
+  it("throws upstream_job_failed with status=failed, error_code, and item_errors when all images fail", async () => {
+    mockFetch(() =>
+      jsonResponse({
+        code: 0,
+        data: {
+          status: -1,
+          status_str: "failed",
+          completion_status: "failed",
+          total_count: 2,
+          succeeded_count: 0,
+          failed_count: 2,
+          error_code: "download_failed",
+          result: [false, false],
+          item_errors: {
+            "0": { code: "download_failed", message: "HTTP 404" },
+            "1": { code: "download_failed", message: "HTTP 404" },
+          },
+        },
+      }),
+    );
+
+    let thrown: unknown;
+    try {
+      await translateImage(testCtx, { job_id: "img-all-failed", wait_seconds: 0 });
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toMatchObject({
+      code: "upstream_job_failed",
+      details: {
+        job_id: "img-all-failed",
+        status: "failed",
+        total_count: 2,
+        succeeded_count: 0,
+        failed_count: 2,
+        error_code: "download_failed",
+        item_errors: [
+          { index: 0, code: "download_failed", message: "HTTP 404" },
+          { index: 1, code: "download_failed", message: "HTTP 404" },
+        ],
+      },
+    });
   });
 });
 

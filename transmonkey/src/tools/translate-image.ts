@@ -118,15 +118,51 @@ function imageResult(jobId: string, state: JobState, billed?: BilledCall): Recor
     };
   }
 
+  if (state.state === "partial_failed") {
+    const succeededCount = state.succeeded_count ?? state.result_urls.length;
+    const failedCount =
+      state.failed_count ?? Math.max(0, (state.total_count ?? succeededCount) - succeededCount);
+    const totalCount = state.total_count ?? succeededCount + failedCount;
+    const itemErrors = state.item_errors ?? [];
+    const errorCode = state.error_code ?? "partial_failed";
+    return {
+      ...base,
+      status: "partial_failed",
+      total_count: totalCount,
+      succeeded_count: succeededCount,
+      failed_count: failedCount,
+      translated_image_urls: state.result_urls,
+      item_errors: itemErrors,
+      error_code: errorCode,
+      warning:
+        `Partial failure: ${succeededCount}/${totalCount} image(s) translated, ${failedCount} failed. ` +
+        "Inspect `item_errors` for per-image failure details; successful URLs are returned in `translated_image_urls`.",
+      timeline: "translation partially finished",
+      expires_in_hours: 24,
+      note: "Upstream result URLs expire; download successful outputs promptly and retry failed images individually.",
+    };
+  }
+
+  const failureDetails: Record<string, unknown> = {
+    ...base,
+    status: "failed",
+    ...(state.total_count !== undefined ? { total_count: state.total_count } : {}),
+    ...(state.succeeded_count !== undefined ? { succeeded_count: state.succeeded_count } : {}),
+    ...(state.failed_count !== undefined ? { failed_count: state.failed_count } : {}),
+    ...(state.error_code ? { error_code: state.error_code } : {}),
+    ...(state.item_errors && state.item_errors.length > 0 ? { item_errors: state.item_errors } : {}),
+  };
+
   const charged = Boolean(billed && billed.charge.charged > 0);
   const chargeId = billed?.charge.charge_id ?? billed?.idempotencyKey;
+  const failureTag = state.error_code ?? state.status_str ?? state.status ?? "unknown";
   throw new ToolError(
-    `Image translation job ${jobId} failed upstream (${state.status_str ?? state.status ?? "unknown"}).` +
+    `Image translation job ${jobId} failed upstream (${failureTag}).` +
       (charged
         ? ` The credit charge succeeded (charge_id=${chargeId}); there is no automatic refund API, so contact support with this charge_id.`
         : " No new upstream job was created by this resume call."),
     "upstream_job_failed",
-    base,
+    failureDetails,
   );
 }
 

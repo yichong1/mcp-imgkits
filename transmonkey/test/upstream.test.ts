@@ -86,6 +86,87 @@ describe("job status mapping", () => {
     expect(normalizeJobState({ status: 1, status_str: "queried" }).state).toBe("pending");
     expect(normalizeJobState({ status: 2, status_str: "translating" }).state).toBe("pending");
   });
+
+  it("keeps status 2 with in-flight false slots as pending", () => {
+    const state = normalizeJobState({
+      status: 2,
+      status_str: "processing",
+      result: [{ result_url: "https://cdn.test/1.png" }, false],
+    });
+    expect(state.state).toBe("pending");
+  });
+
+  it("maps explicit completion_status=partial_failed with counts, item_errors, and error_code", () => {
+    const state = normalizeJobState({
+      status: 10,
+      status_str: "done",
+      completion_status: "partial_failed",
+      total_count: 3,
+      succeeded_count: 2,
+      failed_count: 1,
+      error_code: "download_failed",
+      result: [
+        { result_url: "https://cdn.test/1.png" },
+        false,
+        { result_url: "https://cdn.test/3.png" },
+      ],
+      item_errors: {
+        "1": { code: "download_failed", message: "HTTP 404" },
+      },
+      remark: "partial_failed (1/3 failed): #1 download_failed HTTP 404",
+    });
+
+    expect(state.state).toBe("partial_failed");
+    expect(state.total_count).toBe(3);
+    expect(state.succeeded_count).toBe(2);
+    expect(state.failed_count).toBe(1);
+    expect(state.error_code).toBe("download_failed");
+    expect(state.result_urls).toEqual(["https://cdn.test/1.png", "https://cdn.test/3.png"]);
+    expect(state.item_errors).toEqual([{ index: 1, code: "download_failed", message: "HTTP 404" }]);
+  });
+
+  it("maps legacy status=10 with false entries and truncated remark to partial_failed", () => {
+    const state = normalizeJobState({
+      status: 10,
+      status_str: "done",
+      result: [{ result_url: "https://cdn.test/1.png" }, false, false],
+      remark: "partial_failed (2/3 failed): #1 image_too_small 100x100 ...[truncated; see laravel log]",
+    });
+
+    expect(state.state).toBe("partial_failed");
+    expect(state.total_count).toBe(3);
+    expect(state.succeeded_count).toBe(1);
+    expect(state.failed_count).toBe(2);
+    expect(state.result_urls).toEqual(["https://cdn.test/1.png"]);
+    expect(state.item_errors).toEqual([
+      { index: 1, code: "image_too_small", message: "100x100" },
+      { index: 2, code: "translation_failed", message: "Image translation failed for this item" },
+    ]);
+    expect(state.error_code).toBe("partial_failed");
+  });
+
+  it("maps status=10 with zero succeeded items to failed and preserves item_errors and error_code", () => {
+    const state = normalizeJobState({
+      status: 10,
+      completion_status: "failed",
+      total_count: 2,
+      succeeded_count: 0,
+      failed_count: 2,
+      error_code: "provider_failed",
+      result: [false, false],
+      item_errors: [
+        { index: 0, code: "provider_failed", message: "Upstream 502" },
+        { index: 1, code: "provider_failed", message: "Upstream 502" },
+      ],
+    });
+
+    expect(state.state).toBe("failed");
+    expect(state.total_count).toBe(2);
+    expect(state.succeeded_count).toBe(0);
+    expect(state.failed_count).toBe(2);
+    expect(state.error_code).toBe("provider_failed");
+    expect(state.item_errors).toHaveLength(2);
+  });
 });
 
 describe("chunkTextForUpstream", () => {
